@@ -8,7 +8,12 @@ export const STEP = 24; // ticks per step
 // ponytail: only `clock.bpm` is read (the studio's playback pace); 4 beats x 4 steps x 96 ppq is hardwired. Derive from project.clock if other grids are needed.
 
 /** docs/manual.md is the single source for the MCP resource, the Claude Code skill and AGENTS.md. */
-export const MANUAL = readFileSync(new URL("../docs/manual.md", import.meta.url), "utf8");
+const doc = (f: string) => readFileSync(new URL(`../docs/${f}`, import.meta.url), "utf8");
+export const MANUAL = doc("manual.md");
+/** The manual's reference files, which it links by file name */
+export const REFS: Record<string, string> = Object.fromEntries(["sounds.md", "genres.md", "pipelines.md"].map((f) => [f, doc(f)]));
+/** `text` with its links to the reference files pointing into `dir` (a folder path ending in "/", or a URI prefix) */
+export const linkRefs = (text: string, dir: string) => text.replace(/\]\((sounds|genres|pipelines)\.md\)/g, `](${dir}$1.md)`);
 
 export type Err = { path: string; message: string; fix: string };
 
@@ -41,6 +46,10 @@ export const starter = (name = "My Song") => ({
 
 export const patLen = (pat: any) => (pat.lengthSteps ?? 16) * STEP;
 const GENS = ["script", "llm.agent", "harness"];
+/** What a channel without a `generator` runs: an instrument channel just passes its note text on (free, cached like any script) */
+export const INSTRUMENT_GEN = { plugin: "script", params: { code: "return ctx.note.text ?? '';" } };
+/** FL's pitch names: 60 is C5, 69 is A5 */
+export const pitchName = (k: number) => ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"][k % 12] + Math.floor(k / 12);
 const PROCS = ["fx.gate", "fx.validator", "fx.formatter", "fx.limiter"];
 // channel `sound` (sonification instrument); keep in sync with SOUNDS in ui/sound.ts
 export const SOUNDS = ["auto", "triangle", "sine", "square", "saw", "supersaw", "sub", "chip", "pluck", "bell", "drums", "piano", "sax", "trumpet", "trombone", "epiano", "organ", "upright", "vibes", "brushes", "eguitar", "distguitar", "ebass", "rock", "guitar", "pad", "noise", "strings", "violin", "harp", "glock", "timpani", "choir", "reese", "acid", "wobble", "808", "brass", "flute", "marimba", "heavy", "crunch", "chug", "clean", "pizz", "chop", "growl", "finger", "slap", "ooh", "shout", "synorgan", "whistle", "synchoir", "accordion", "edm", "sample"];
@@ -53,7 +62,7 @@ export function badSamplePath(f: any) {
   if (f.split("/").some((x) => x === "" || x === "." || x === "..")) return 'must stay inside the song\'s folder (no "..", ".", or empty parts)';
   if (!(f.slice(f.lastIndexOf(".")).toLowerCase() in AUDIO_TYPES)) return `must end in ${Object.keys(AUDIO_TYPES).join(", ")}`;
 }
-const KITS = ["drums", "brushes", "rock", "edm"], MASTERS = ["limiter", "compressor", "none"]; // the drum kits (their kick ducks), and the song's master stages (ui/sound.ts master())
+export const KITS = ["drums", "brushes", "rock", "edm"], MASTERS = ["limiter", "compressor", "none"]; // the drum kits (their kick ducks), and the song's master stages (ui/sound.ts master())
 const ptr = (...parts: (string | number)[]) =>
   parts.map((x) => "/" + String(x).replace(/~/g, "~0").replace(/\//g, "~1")).join("");
 
@@ -96,7 +105,7 @@ export function validate(p: any): Err[] {
     if (chById.has(c.id)) err(at("id"), `Duplicate channel id '${c.id}'`, "Give each channel a unique id");
     chById.set(c.id, c);
     const g = c.generator;
-    if (!GENS.includes(g?.plugin)) err(at("generator", "plugin"), `Unknown generator plugin ${JSON.stringify(g?.plugin)}`, `Use one of: ${GENS.join(", ")}`);
+    if (g != null && !GENS.includes(g.plugin)) err(at("generator", "plugin"), `Unknown generator plugin ${JSON.stringify(g?.plugin)}`, `Use one of: ${GENS.join(", ")}`);
     if (g?.plugin === "script") {
       if (typeof g.params?.code !== "string") err(at("generator", "params", "code"), "script generator needs params.code", "Add an async function body as a string");
       else try { new AsyncFunction("ctx", g.params.code); } catch (e: any) { err(at("generator", "params", "code"), `script has a syntax error: ${e.message}`, "Fix the JavaScript"); }
@@ -248,11 +257,12 @@ export function validate(p: any): Err[] {
       if (!(Number.isInteger(pat.loop.max) && pat.loop.max > 0)) err(at("loop", "max"), "A looping pattern needs loop.max (a positive integer)", "Set loop.max so the loop is bounded");
       if (pat.loop.until != null) expr(pat.loop.until, at("loop", "until"));
     }
-    const hasKey = (ch: string, key: number) => chById.get(ch)?.keymap?.some((k: any) => k.key === key);
+    // no keymap (an instrument channel) takes any key 0-127
+    const hasKey = (ch: string, key: number) => { const km = chById.get(ch)?.keymap; return km?.length ? km.some((k: any) => k.key === key) : Number.isInteger(key) && key >= 0 && key <= 127; };
     for (const [ch, steps] of Object.entries<any>(pat.steps ?? {})) {
       if (!chById.has(ch)) { err(at("steps", ch), `Unknown channel '${ch}'`, `Use one of: ${[...chById.keys()].join(", ")}`); continue; }
       if (!Array.isArray(steps) || steps.some((s) => s !== 0 && s !== 1)) err(at("steps", ch), "steps must be an array of 0/1", "e.g. [1,0,0,0, 1,0,0,0]");
-      else if (!hasKey(ch, 60)) err(at("steps", ch), `Step notes use key 60 but channel '${ch}' has no instruction for it`, `Add {"key": 60, ...} to the keymap of '${ch}'`);
+      else if (!hasKey(ch, 60)) err(at("steps", ch), `Step notes use key 60 but channel '${ch}' has no instruction for it`, `Add {"key": 60, ...} to the keymap of '${ch}', or leave the keymap out (an instrument channel plays any key)`);
     }
     for (const [ch, notes] of Object.entries<any>(pat.notes ?? {})) {
       if (!chById.has(ch)) { err(at("notes", ch), `Unknown channel '${ch}'`, `Use one of: ${[...chById.keys()].join(", ")}`); continue; }
@@ -270,7 +280,11 @@ export function validate(p: any): Err[] {
           });
         }
         const key = n.key ?? 60;
-        if (!hasKey(ch, key)) err(np("key"), `Key ${key} is not in the keymap of channel '${ch}'`, `Add an instruction with key ${key} to channel '${ch}' or use one of: ${(chById.get(ch).keymap ?? []).map((k: any) => k.key).join(", ")}`);
+        if (!hasKey(ch, key)) {
+          const km: any[] = chById.get(ch).keymap ?? [];
+          if (km.length) err(np("key"), `Key ${key} is not in the keymap of channel '${ch}'`, `Add an instruction with key ${key} to channel '${ch}', use one of: ${km.map((k) => k.key).join(", ")}, or leave the keymap out (an instrument channel plays any key)`);
+          else err(np("key"), `Key ${JSON.stringify(key)} is out of range`, "Use a whole number from 0 to 127");
+        }
         if (n.when != null) expr(n.when, np("when"));
         if (n.pass != null) {
           const m = /^(\d+):(\d+)$/.exec(n.pass);
@@ -283,6 +297,14 @@ export function validate(p: any): Err[] {
   // arrangements
   arrs.forEach((a, i) => {
     const loops: [number, number, string][] = [];
+    if (a.markers != null) {
+      if (!Array.isArray(a.markers)) err(ptr("arrangements", i, "markers"), "markers must be an array", 'Use [{"at": "9:01", "text": "..."}]');
+      else a.markers.forEach((m: any, j: number) => {
+        const mp = (k: string) => ptr("arrangements", i, "markers", j, k);
+        if (pos(m?.at) == null) err(mp("at"), `Bad position ${JSON.stringify(m?.at)}`, 'Use a tick count or "bar:step[:tick]"');
+        if (typeof m?.text !== "string" || !m.text.trim()) err(mp("text"), "A marker needs text", "Write the note as a non-empty string");
+      });
+    }
     (a.clips ?? []).forEach((c: any, j: number) => {
       const cp = (...k: (string | number)[]) => ptr("arrangements", i, "clips", j, ...k);
       if ((c.type ?? "pattern") !== "pattern") return err(cp("type"), `Clip type '${c.type}' is not supported yet`, "Only pattern clips are supported in slice 1");
@@ -301,6 +323,8 @@ export function validate(p: any): Err[] {
   return errs;
 }
 
+/** ticks as "bar:step" or "bar:step:tick" (the reverse of pos()) */
+export const tickPos = (t: number) => { const r = t % BAR, s = `${Math.floor(t / BAR) + 1}:${String(Math.floor(r / STEP) + 1).padStart(2, "0")}`; return r % STEP ? `${s}:${r % STEP}` : s; };
 /** Compile the chosen arrangement (or one pattern) into a plan: clips with absolute-tick notes. */
 export function compile(p: any, opts: { arrangement?: string; pattern?: string }) {
   const chIdx = new Map<string, number>((p.channels ?? []).map((c: any, i: number) => [c.id, i]));
@@ -332,4 +356,16 @@ export function compile(p: any, opts: { arrangement?: string; pattern?: string }
   });
   const points = [...new Set(clips.flatMap((c) => [...c.notes.map((n) => n.start), ...(c.loop ? [c.start + c.len] : [])]))].sort((a, b) => a - b);
   return { clips, points };
+}
+
+/** The render's sections: every clip edge cuts the timeline; each piece that some clip covers is one section, with its span in seconds at the song's tempo */
+export function sectionsOf(p: any, o: { arrangement?: string; pattern?: string }) {
+  const clips: { patternId: string; start: number; len: number }[] = compile(p, o).clips;
+  const cuts = [...new Set(clips.flatMap((c) => [c.start, c.start + c.len]))].sort((x, y) => x - y), sec = (t: number) => t * 60 / (p.clock?.bpm ?? 120) / 96;
+  const out: { from: string; to: string; patterns: string[]; span: [number, number] }[] = [];
+  for (let i = 0; i + 1 < cuts.length; i++) {
+    const [a, b] = [cuts[i], cuts[i + 1]], covering = clips.filter((c) => c.start <= a && c.start + c.len >= b);
+    if (covering.length) out.push({ from: tickPos(a), to: tickPos(b), patterns: [...new Set(covering.map((c) => c.patternId))], span: [sec(a), sec(b)] });
+  }
+  return out;
 }

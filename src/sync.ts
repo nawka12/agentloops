@@ -49,7 +49,7 @@ export function findStudio(file: string): { port: number; token: string; pid: nu
 export async function loggedRender(proj: { p: any; dir: string }, opts: RunOpts, source: string, extra: object = {}) {
   const runId = opts.runId ?? randomUUID().slice(0, 8);
   const log = (e: object) => { try { appendEvent(proj.dir, { ...e, runId, source }); } catch {} };
-  log({ type: "run.start", pattern: opts.pattern, arrangement: opts.arrangement, budget: opts.budget ?? proj.p.budgets?.runUsd, pace: opts.pace, ...extra });
+  log({ type: "run.start", pattern: opts.pattern, arrangement: opts.arrangement, budget: opts.budget ?? proj.p.budgets?.runUsd, pace: opts.pace, from: opts.from, ...extra });
   try {
     const r = await render(proj, { ...opts, runId, onEvent: (e) => { log(e); opts.onEvent?.(e); } });
     log({ type: "run.end", ...extra, summary: { takeId: r.takeId, passes: r.passes, costUsd: r.costUsd, stopped: r.stopped, voicesRun: r.voicesRun, cacheHits: r.cacheHits, skipped: r.skipped, buses: r.buses } });

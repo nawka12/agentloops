@@ -19,7 +19,10 @@
     "ui",
     "presets",
     "examples/*.alp.json",
-    "docs/manual.md"
+    "docs/manual.md",
+    "docs/sounds.md",
+    "docs/genres.md",
+    "docs/pipelines.md"
   ],
   "scripts": {
     "test": "node --test test/*.test.ts",

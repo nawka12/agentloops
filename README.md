@@ -99,7 +99,7 @@ Press **Space** to play. **Shift+click ⤓** saves an MP3 next to the song. It i
 
 ## Docs
 
-- [docs/manual.md](docs/manual.md): the manual for agents and people, covering the project format, every MCP tool and how to make music. `init` copies it into the skill or `AGENTS.md`.
+- [docs/manual.md](docs/manual.md): the manual for agents and people, covering the song format, every MCP tool, the studio and how to write a song. `init` copies it into the skill or `AGENTS.md`, with the three reference files it links to: [docs/sounds.md](docs/sounds.md) (every instrument), [docs/genres.md](docs/genres.md) (genre menus) and [docs/pipelines.md](docs/pipelines.md) (songs as agent pipelines).
 - [SPEC.md](SPEC.md): the full design, with the FL Studio research behind it.
 - [docs/case-study-blender-mcp.md](docs/case-study-blender-mcp.md): why the studio is the MCP host.
 

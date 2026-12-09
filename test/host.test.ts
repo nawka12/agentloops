@@ -104,6 +104,88 @@ test("shared undo: one stack for the studio and MCP, each entry says who made it
   } finally { await m.client.close(); await s.close(); }
 });
 
+test("a script rewriting the song file is one undoable edit, in the studio and headless", async () => {
+  const { s, file, get, post } = await setup();
+  const rewrite = (name: string) => { const p = JSON.parse(readFileSync(file, "utf8")); p.name = name; writeFileSync(file, JSON.stringify(p)); }; // not atomic, like a generator script
+  try {
+    rewrite("From the generator");
+    for (let i = 0; i < 40 && (await get("/api/state")).project.name !== "From the generator"; i++) await new Promise((r) => setTimeout(r, 50));
+    const r = await post("/api/undo");
+    assert.deepEqual(r.body.undone, { source: "file", tool: "reload", summary: "song.alp.json changed on disk" });
+    assert.equal(JSON.parse(readFileSync(file, "utf8")).name, "Draft-Critique-Revise", "undo writes the old song back");
+  } finally { await s.close(); }
+  const m = await mcp(file);
+  try {
+    await m.call("project_get");
+    rewrite("Headless rewrite");
+    assert.equal((await m.call("project_get", { summary: true })).name, "Headless rewrite");
+    assert.deepEqual((await m.call("undo")).undone, { source: "file", tool: "reload", summary: "song.alp.json changed on disk" });
+    assert.equal(JSON.parse(readFileSync(file, "utf8")).name, "Draft-Critique-Revise");
+  } finally { await m.client.close(); }
+});
+
+test("a generator rerun keeps the studio's mix (gain, mute) unless the script changes that same value", async () => {
+  const { s, file, get, post } = await setup(), m = await mcp(file);
+  const disk = () => JSON.parse(readFileSync(file, "utf8"));
+  const script = (f: (p: any) => void) => { const p = disk(); f(p); writeFileSync(file, JSON.stringify(p)); }; // a script writes its own values, not what the studio saved
+  const reloads = async (n: number) => { // the project once the n-th reload shows in the events
+    for (let i = 0; i < 60; i++) { const st = await get("/api/state"); if (st.events.filter((e: any) => e.tool === "reload").length >= n) return st; await new Promise((r) => setTimeout(r, 50)); }
+    throw new Error(`no reload ${n}`);
+  };
+  try {
+    await post("/api/patch", { ops: [{ op: "add", path: "/channels/0/gain", value: 0.6 }, { op: "add", path: "/channels/0/mute", value: true }], summary: "mix" });
+    script((p) => { delete p.channels[0].gain; delete p.channels[0].mute; p.name = "Rerun 1"; });
+    let st = await reloads(1);
+    assert.equal(st.project.name, "Rerun 1");
+    assert.deepEqual([st.project.channels[0].gain, st.project.channels[0].mute], [0.6, true]);
+    assert.deepEqual([disk().channels[0].gain, disk().channels[0].mute, disk().name], [0.6, true, "Rerun 1"], "the merge is written to disk");
+    assert.equal(st.events.findLast((e: any) => e.tool === "reload").summary, "song.alp.json changed on disk; kept the studio's changes: writer volume, writer mute");
+    assert.deepEqual(Object.fromEntries(Object.entries((await m.call("project_get", { summary: true })).channels[0]).filter(([k]) => ["gain", "mute"].includes(k))), { gain: 0.6, mute: true });
+
+    script((p) => { delete p.channels[0].mute; p.channels[0].gain = 0.2; p.name = "Rerun 2"; }); // the script now sets the gain itself
+    st = await reloads(2);
+    assert.deepEqual([st.project.name, st.project.channels[0].gain, st.project.channels[0].mute], ["Rerun 2", 0.2, true], "the script's own change wins, the mute is still kept");
+    assert.match(st.events.findLast((e: any) => e.tool === "reload").summary, /kept the studio's changes: writer mute$/);
+
+    const u = await post("/api/undo");
+    assert.equal(u.body.undone.tool, "reload");
+    st = await get("/api/state");
+    assert.deepEqual([st.project.name, st.project.channels[0].gain, st.project.channels[0].mute], ["Rerun 1", 0.6, true], "undo returns the project from before the reload");
+    assert.equal(disk().name, "Rerun 1");
+  } finally { await m.client.close(); await s.close(); }
+});
+
+test("a generator rerun keeps the studio's markers unless the script writes markers itself", async () => {
+  const { s, file, get, post } = await setup();
+  const disk = () => JSON.parse(readFileSync(file, "utf8"));
+  const script = (f: (p: any) => void) => { const p = disk(); f(p); writeFileSync(file, JSON.stringify(p)); };
+  const reloads = async (n: number) => {
+    for (let i = 0; i < 60; i++) { const st = await get("/api/state"); if (st.events.filter((e: any) => e.tool === "reload").length >= n) return st; await new Promise((r) => setTimeout(r, 50)); }
+    throw new Error(`no reload ${n}`);
+  };
+  try {
+    const id = (await get("/api/state")).project.arrangements[0].id, mk = [{ at: "2:01", text: "vocal too quiet" }];
+    await post("/api/patch", { ops: [{ op: "add", path: "/arrangements/0/markers", value: mk }], summary: "marker" });
+    script((p) => { delete p.arrangements[0].markers; p.name = "Rerun 1"; }); // a script writes its own song, which has no markers
+    let st = await reloads(1);
+    assert.deepEqual([st.project.name, st.project.arrangements[0].markers], ["Rerun 1", mk]);
+    assert.deepEqual(disk().arrangements[0].markers, mk, "the merge is written to disk");
+    assert.equal(st.events.findLast((e: any) => e.tool === "reload").summary, `song.alp.json changed on disk; kept the studio's changes: ${id} markers`);
+    script((p) => { p.arrangements[0].markers = [{ at: "1:01", text: "from the script" }]; });
+    st = await reloads(2);
+    assert.equal(st.project.arrangements[0].markers[0].text, "from the script", "the script's own markers win");
+  } finally { await s.close(); }
+});
+
+test("a studio whose port is taken by another song's studio listens on a free one", async () => {
+  const { s } = await setup(), port = new URL(s.url).port;
+  const dir = tmp(), file = join(dir, "other.alp.json");
+  copyFileSync(join(root, "examples/p1.alp.json"), file);
+  const s2 = await studio({ file, port: Number(port) });
+  try { assert.notEqual(new URL(s2.url).port, port); assert.equal((await fetch(s2.url + "api/state")).status, 200); }
+  finally { await s2.close(); await s.close(); }
+});
+
 test("a run started with Play in the studio can use harness channels: the relayed voice_reply picks up its waiting voice", async () => {
   const { s, file, get, post } = await setup(song(H, [{ start: "1:01", len: 24, text: "hello" }]));
   const m = await mcp(file);
@@ -216,4 +298,13 @@ test("project_replace: a whole song in one undoable edit; malformed projects are
     assert.match(u.undone.summary, /replaced the song: Kawaii Bass/);
     assert.equal(JSON.parse(readFileSync(file, "utf8")).name, "Draft-Critique-Revise"); // back to before
   } finally { await h.client.close(); }
+});
+
+test("run_start rejects a bad `from`, and `from` on a pattern run", async () => {
+  const { file, s } = await setup(), m = await mcp(file);
+  try {
+    await assert.rejects(m.call("run_start", { from: "soon" }), /from must be a tick count or "bar:step/);
+    await assert.rejects(m.call("run_start", { from: -5 }), /from must be/);
+    await assert.rejects(m.call("run_start", { pattern: "p", from: "2:01" }), /from only applies to an arrangement/);
+  } finally { await m.client.close(); await s.close(); }
 });

@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { render } from "../src/engine.ts";
-import { MANUAL, validate } from "../src/project.ts";
+import { REFS, validate } from "../src/project.ts";
 import { openTakes } from "../src/takes.ts";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
@@ -126,6 +126,14 @@ test("scopes: read lists no edit or run tools; edit has no run tools", async () 
     try { return (await client.listTools()).tools.map((t) => t.name); } finally { await client.close(); }
   };
   const read = await names("read"), edit = await names("edit");
+  const { client: c2 } = await studio("--scope", "run"); // hints for clients that auto-approve
+  try {
+    const hint = Object.fromEntries((await c2.listTools()).tools.map((t) => [t.name, t.annotations]));
+    assert.deepEqual(hint.project_get, { readOnlyHint: true });
+    assert.deepEqual(hint.channel_upsert, { readOnlyHint: false, destructiveHint: false });
+    assert.equal(hint.audio_export?.destructiveHint, true);
+    assert.equal(hint.run_start?.destructiveHint, true);
+  } finally { await c2.close(); }
   assert.ok(read.includes("project_get") && read.includes("score_view") && read.includes("take_get"));
   for (const n of ["project_create", "project_patch", "channel_upsert", "undo", "run_start", "run_stop"]) assert.ok(!read.includes(n), n);
   assert.ok(edit.includes("project_patch") && edit.includes("undo"));
@@ -134,7 +142,10 @@ test("scopes: read lists no edit or run tools; edit has no run tools", async () 
   const { client } = await studio();
   try {
     assert.ok(!(await client.listTools()).tools.some((t) => t.name === "run_start"));
-    assert.match((await client.readResource({ uri: "agentloops://manual" })).contents[0].text as string, /^# AgentLoops manual/);
+    const manual = (await client.readResource({ uri: "agentloops://manual" })).contents[0].text as string;
+    assert.match(manual, /^# AgentLoops manual/);
+    assert.match(manual, /\]\(agentloops:\/\/manual\/sounds\.md\)/); // its links point at the reference resources
+    assert.match((await client.readResource({ uri: "agentloops://manual/sounds.md" })).contents[0].text as string, /^# AgentLoops sounds/);
   } finally { await client.close(); }
 });
 
@@ -211,7 +222,7 @@ test("validate: unknown tool servers and bad references are errors; the old 'not
 });
 
 test("the manual's example project is valid and renders to the approved pass-3 draft", async () => {
-  const json = /```json\n([\s\S]*?)\n```/.exec(MANUAL)![1];
+  const json = /```json\n([\s\S]*?)\n```/.exec(REFS["pipelines.md"])![1];
   const p = JSON.parse(json);
   assert.deepEqual(validate(p), []);
   const r = await render({ p, dir: tmp() }, { input: { topic: "CRDTs" } });

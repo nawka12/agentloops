@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { copyFileSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -8,7 +8,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { studio } from "../src/studio.ts";
 import { which } from "../src/export.ts";
-import { MANUAL, SOUNDS } from "../src/project.ts";
+import { linkRefs, MANUAL, REFS, SOUNDS } from "../src/project.ts";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const ffmpeg = which("ffmpeg"), chromium = which("chromium", "chromium-browser", "google-chrome", "google-chrome-stable");
@@ -156,12 +156,22 @@ test("audio_export refusals: bad names, existing files, headless MCP, a bad uplo
   } finally { await m.client.close(); await s.close(); }
 });
 
-test("audio_export without a studio says to open one", async () => {
+test("audio_export with no studio open renders in headless Chromium and leaves no studio behind", { skip: chromium ? false : "chromium is not installed", timeout: 120_000 }, async () => {
   const dir = mkdtempSync(join(tmpdir(), "alp-export-test-")), file = join(dir, "song.alp.json");
-  copyFileSync(join(root, "examples/p1.alp.json"), file);
+  writeFileSync(file, JSON.stringify({
+    format: "agentloops/1", name: "Tiny", clock: { bpm: 240 },
+    channels: [{ id: "c", name: "C", sound: "pluck", generator: { plugin: "script", params: { code: "return 'x';" } }, keymap: [{ key: 60, name: "go", template: "x" }] }],
+    patterns: [{ id: "p", lengthSteps: 16, notes: { c: [{ start: "1:01", len: 48, key: 60 }] } }],
+    arrangements: [{ id: "a", clips: [{ ref: "p", start: "1:01" }] }],
+  }));
   const m = await mcp(file);
-  try { await assert.rejects(m.call("audio_export", {}), /open the studio \(`agentloops studio <file>`\) to export audio/); }
-  finally { await m.client.close(); }
+  try {
+    const r = await m.call("audio_export", { file: "tiny.wav" });
+    assert.equal(r.renderedBy, "headless");
+    assert.equal(readFileSync(r.file).toString("latin1", 0, 4), "RIFF");
+    assert.equal(existsSync(join(dir, ".agentloops/studio.json")), false, "the throwaway studio is gone");
+    assert.equal((await m.call("studio_status")).host, "headless");
+  } finally { await m.client.close(); }
 });
 
 test("audio_export with no tab renders in headless Chromium", { skip: chromium ? false : "chromium is not installed", timeout: 120_000 }, async () => {
@@ -340,10 +350,11 @@ for (const kind of ["distguitar", "heavy"]) test(`double-track: two ${kind} chan
 
 test("/api/connect writes the harness files, skips existing ones, and gives a snippet where there is no project-local config", async () => {
   const { dir, s, post } = await setup();
+  const skill = [".claude/skills/agentloops/SKILL.md", ...Object.keys(REFS).map((f) => `.claude/skills/agentloops/${f}`)], refs = Object.keys(REFS).map((f) => `.agentloops/manual/${f}`);
   try {
     const a = await post("/api/connect", { harness: "claude-code" });
     assert.equal(a.status, 200, JSON.stringify(a.body));
-    assert.deepEqual(a.body.wrote, [".mcp.json", ".claude/skills/agentloops/SKILL.md"]);
+    assert.deepEqual(a.body.wrote, [".mcp.json", ...skill]);
     assert.deepEqual(a.body.skipped, []);
     assert.match(a.body.next, /run `claude` in /);
     const mj = JSON.parse(readFileSync(join(dir, ".mcp.json"), "utf8")).mcpServers.agentloops;
@@ -353,27 +364,30 @@ test("/api/connect writes the harness files, skips existing ones, and gives a sn
     assert.match(readFileSync(join(dir, ".claude/skills/agentloops/SKILL.md"), "utf8"), /^---\nname: agentloops/);
 
     const b = await post("/api/connect", { harness: "claude-code" });
-    assert.deepEqual([b.body.wrote, b.body.skipped], [[".claude/skills/agentloops/SKILL.md"], [".mcp.json"]]);
+    assert.deepEqual([b.body.wrote, b.body.skipped], [skill, [".mcp.json"]]);
     assert.match(b.body.snippet, /\.mcp\.json already exists/); // a skipped config comes back as a snippet to merge
 
-    writeFileSync(join(dir, ".claude/skills/agentloops/SKILL.md"), "stale"); // the MCP server refreshes a stale skill at startup
+    writeFileSync(join(dir, ".claude/skills/agentloops/SKILL.md"), "stale"); // the MCP server refreshes a stale skill at startup, and adds a missing reference file
+    rmSync(join(dir, ".claude/skills/agentloops/sounds.md"));
     const m = await mcp(join(dir, "kawaii-bass.alp.json"));
     await m.call("project_get", { summary: true });
     await m.client.close();
     assert.match(readFileSync(join(dir, ".claude/skills/agentloops/SKILL.md"), "utf8"), /^---\nname: agentloops/);
+    assert.equal(readFileSync(join(dir, ".claude/skills/agentloops/sounds.md"), "utf8"), REFS["sounds.md"]);
 
     const o = (await post("/api/connect", { harness: "other" })).body;
-    assert.deepEqual(o.wrote, ["AGENTS.md"]);
+    assert.deepEqual(o.wrote, ["AGENTS.md", ...refs]);
     assert.match(o.snippet, /--project kawaii-bass\.alp\.json --scope run --budget 1/);
 
     writeFileSync(join(dir, "AGENTS.md"), "# AgentLoops manual\n\nstale"); // the MCP server refreshes a stale manual at startup
     const m2 = await mcp(join(dir, "kawaii-bass.alp.json"));
     await m2.call("project_get", { summary: true });
     await m2.client.close();
-    assert.equal(readFileSync(join(dir, "AGENTS.md"), "utf8"), MANUAL);
+    assert.equal(readFileSync(join(dir, "AGENTS.md"), "utf8"), linkRefs(MANUAL, ".agentloops/manual/"));
+    assert.match(readFileSync(join(dir, "AGENTS.md"), "utf8"), /\]\(\.agentloops\/manual\/sounds\.md\)/);
 
     const c = (await post("/api/connect", { harness: "codex" })).body; // AGENTS.md is the manual, so it is rewritten; the TOML is new
-    assert.deepEqual([c.wrote, c.skipped], [["AGENTS.md", ".codex/config.toml"], []]);
+    assert.deepEqual([c.wrote, c.skipped], [["AGENTS.md", ...refs, ".codex/config.toml"], []]);
     assert.ok(readFileSync(join(dir, ".codex/config.toml"), "utf8").startsWith(`[mcp_servers.agentloops]\ncommand = ${JSON.stringify(process.execPath)}\nargs = [`));
     writeFileSync(join(dir, "AGENTS.md"), "# My own notes\n"); // the user's own AGENTS.md is skipped
     const u = (await post("/api/connect", { harness: "cursor" })).body;

@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { setTimeout as wait } from "node:timers/promises";
-import { compile, BAR, STEP } from "./project.ts";
+import { compile, BAR, INSTRUMENT_GEN, STEP, pitchName } from "./project.ts";
 import { evalBool, renderTemplate } from "./expr.ts";
 import { createMcpPool, generators, type Raw } from "./generators.ts";
 import { celFrame, createMixer, RunStop } from "./mixer.ts";
@@ -16,13 +16,15 @@ const trunc = (s?: string, n = 160) => (s && s.length > n ? s.slice(0, n) + "…
 export type RunEvent = {
   type: "barrier" | "pass" | "voice" | "frame"; pass: number; costUsd: number; pos?: string; phase?: "start" | "end" | "wait" | "resume"; channel?: string; status?: string;
   voice?: number; key?: number; bus?: string; voiceCostUsd?: number; frames?: number; cached?: boolean; text?: string; error?: string; // voice details
-  tick?: number; at?: number; // barrier/pass: the tick released and its wall clock (the UI interpolates the playhead); voice: the note's start tick
+  tick?: number; offset?: number; at?: number; // barrier/pass: the tick released and its wall clock (the UI interpolates the playhead); voice: the note's start tick
   kind?: string; final?: boolean; json?: unknown; // frame: one frame a bus emitted (the Monitor and the meters)
 };
 export type RunOpts = {
   arrangement?: string; pattern?: string; input?: unknown; cache?: "fresh" | "prefer"; budget?: number;
   /** Tempo as a speed limit (BPM): a barrier at tick t releases no earlier than start + t * msPerTick. Unset: as fast as the agents go. */
   pace?: number;
+  /** Start the arrangement at this tick: earlier notes don't run, a note already sounding there starts partway in (voice start events carry `offset` ticks). */
+  from?: number;
   signal?: AbortSignal; // external abort: stops the run, the take is still saved
   onEvent?: (e: RunEvent) => void;
   runId?: string;
@@ -97,7 +99,7 @@ export async function render(proj: { p: any; dir: string }, opts: RunOpts = {}) 
 
   async function generateOnce(v: any) {
     if (run.stopped) throw new RunStop(run.stopped);
-    const gen = v.ch.def.generator;
+    const gen = v.ch.def.generator ?? INSTRUMENT_GEN;
     const raw = await generators[gen.plugin]({
       prompt: v.prompt, inputs: v.inputs, note: v.noteCtx, loop: v.loop, trigger: run.trigger, params: gen.params ?? {}, history: v.base,
       schema: v.instr?.schema, signal: run.abort.signal, mcp: run.mcp, harness: run.harness,
@@ -132,8 +134,8 @@ export async function render(proj: { p: any; dir: string }, opts: RunOpts = {}) 
     if (v.n.slide && prev) { await prev.done.catch(() => {}); v.base = prev.messages ?? []; }
     else v.base = def.context === "persistent" || def.context === "per-pattern" ? [...(v.ch.hist[hk] ?? [])] : [];
     v.startMs = Date.now() - run.start;
-    emit({ type: "voice", phase: "start", channel: def.id, voice: v.seq, key: v.n.key, vel: v.n.vel, pan: v.n.pan, text: v.n.text, bend: v.n.bend, tick: v.n.start, len: v.n.len, bus: def.output ?? "master" });
-    const gen = def.generator;
+    emit({ type: "voice", phase: "start", channel: def.id, voice: v.seq, key: v.n.key, vel: v.n.vel, pan: v.n.pan, text: v.n.text, bend: v.n.bend, tick: v.n.start, len: v.n.len - v.offset, ...(v.offset ? { offset: v.offset } : {}), bus: def.output ?? "master" });
+    const gen = def.generator ?? INSTRUMENT_GEN;
     v.cacheKey = sha([gen.plugin, gen.params ?? {}, v.prompt, v.notePar, v.inFrames.map(frameHash), v.seed, v.base.length ? sha(v.base) : "", run.trigger.payload]);
     const cached = run.cache === "prefer" ? takes.findCached(v.cacheKey) : null;
     let frames;
@@ -149,18 +151,18 @@ export async function render(proj: { p: any; dir: string }, opts: RunOpts = {}) 
     v.status = "done"; v.endMs = Date.now() - run.start;
   }
 
-  function spawn(clip: any, n: any) {
+  function spawn(clip: any, n: any, offset = 0) {
     const ch = chs[n.ch], seq = run.seq++;
     const v: any = { ch, n, clip, seq, pass: run.pass, loop: { index: clip.index, pass: clip.index + 1, max: clip.loop?.max ?? 1 }, end: n.start + n.len,
-      status: "pending", costUsd: 0, attemptsLeft: ch.def.retries ?? 1, frames: [], cached: false };
+      offset, status: "pending", costUsd: 0, attemptsLeft: ch.def.retries ?? 1, frames: [], cached: false };
     run.voices.push(v);
-    v.instr = ch.def.keymap?.find((k: any) => k.key === n.key);
+    v.instr = ch.def.keymap?.length ? ch.def.keymap.find((k: any) => k.key === n.key) : { key: n.key, name: pitchName(n.key), template: "{{note.text}}" }; // no keymap: an instrument channel
     v.noteCtx = { text: n.text, key: n.key, name: v.instr?.name, vel: n.vel, pan: n.pan, fine: n.fine, start: n.start, len: n.len };
     v.notePar = { key: n.key, vel: n.vel, pan: n.pan, fine: n.fine, text: n.text, slide: n.slide };
     v.seed = `${p.seed ?? 0}:${n.start}:${n.fine}:${clip.index}`; // project seed + position + fine offset (+ loop pass, so passes cache separately)
     const snap = snapshot(ch.def); // inputs are snapshotted at voice start (here, at the barrier)
     v.inputs = snap.inputs; v.inFrames = snap.used;
-    v.prompt = renderTemplate(v.instr?.template ?? "{{note.text}}", { inputs: v.inputs, note: v.noteCtx, loop: v.loop, trigger: run.trigger, params: ch.def.generator.params ?? {} });
+    v.prompt = renderTemplate(v.instr?.template ?? "{{note.text}}", { inputs: v.inputs, note: v.noteCtx, loop: v.loop, trigger: run.trigger, params: (ch.def.generator ?? INSTRUMENT_GEN).params ?? {} });
     const prev = ch.prev; ch.prev = v;
     v.retry = async (feedback: string) => { // validator retry: re-run the source voice (a harness voice sees `feedback`), counts against its retries
       if (v.attemptsLeft <= 0) return null;
@@ -193,7 +195,8 @@ export async function render(proj: { p: any; dir: string }, opts: RunOpts = {}) 
 
   // pace: barrier t releases no earlier than base + (t - baseTick) * msPerTick; a loop rewind moves the base to the rewind's release
   const mpt = opts.pace ? 60000 / opts.pace / 96 : 0;
-  let base = run.start, baseTick = 0;
+  const from = (opts.from ?? 0) > 0 ? opts.from! : 0; // song position: the walk starts at the first point >= from
+  let base = run.start, baseTick = from;
   const paceTo = async (t: number) => {
     const ms = base + (t - baseTick) * mpt - Date.now();
     if (mpt && ms > 0) await wait(ms, null, { signal: run.abort.signal }).catch(() => {});
@@ -204,8 +207,9 @@ export async function render(proj: { p: any; dir: string }, opts: RunOpts = {}) 
 
   // barrier scheduling (SPEC 5.2 / 7.2), global scope only
   async function play() {
-    const { clips, points } = plan;
-    let i = 0, replay: any = null;
+    const { clips } = plan;
+    const points = from ? [...new Set([...plan.points, from])].sort((a, b) => a - b) : plan.points;
+    let i = from ? points.indexOf(from) : 0, replay: any = null, first = from > 0; // first: the barrier at `from`, where notes already sounding start partway in
     while (i < points.length) {
       const t = points[i];
       await Promise.all(run.voices.filter((v: any) => v.end <= t).map((v: any) => v.done)); // done + stream tails
@@ -213,7 +217,7 @@ export async function render(proj: { p: any; dir: string }, opts: RunOpts = {}) 
       await paceTo(t);
       await mixer.flushAll(); // aligned joins for barrier t
       emit({ type: "barrier", pos: posStr(t), tick: t, at: Date.now() });
-      const lc = clips.find((c) => c.loop && c.start + c.len === t && (!replay || replay === c));
+      const lc = !first && clips.find((c) => c.loop && c.start + c.len === t && (!replay || replay === c)); // a loop ending at `from` is over: don't rewind into it
       if (lc) {
         run.loop = loopOf(lc);
         const done = (lc.loop.until && evalBool(lc.loop.until, run.ctx())) || lc.index + 1 >= lc.loop.max; // max = number of passes
@@ -224,12 +228,14 @@ export async function render(proj: { p: any; dir: string }, opts: RunOpts = {}) 
       for (const clip of clips) {
         if (replay && clip !== replay) continue;
         for (const n of clip.notes) {
-          if (n.start !== t) continue;
+          const off = first && n.start < t && n.start + n.len > t ? t - n.start : 0;
+          if (n.start !== t && !off) continue;
           run.loop = loopOf(clip);
-          if (!muted(chs[n.ch]) && shouldRun(n, clip)) spawn(clip, n);
+          if (!muted(chs[n.ch]) && shouldRun(n, clip)) spawn(clip, n, off);
           else run.voices.push({ ch: chs[n.ch], n, seq: run.seq++, pass: run.pass, status: "skipped", costUsd: 0, frames: [], end: -1, cached: false });
         }
       }
+      first = false;
       i++;
     }
     await Promise.all(run.voices.map((v: any) => v.done)); // tails of everything still running

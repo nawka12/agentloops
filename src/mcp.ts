@@ -7,10 +7,10 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { CallToolRequestSchema, ListResourcesRequestSchema, ListToolsRequestSchema, ReadResourceRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 import { refreshSkill } from "./connect.ts";
 import { createHost, RANK, type Ctx } from "./host.ts";
-import { MANUAL } from "./project.ts";
+import { linkRefs, MANUAL, REFS } from "./project.ts";
 import { findStudio, studioFile } from "./sync.ts";
 
-const INSTRUCTIONS = `Read the agentloops://manual resource first. If run_start or voice_reply returns status:waiting you are the agent for those voices: see "You are the agent" in the manual. Edits are applied and saved even when the project is invalid: read the returned errors (path, message, fix) and keep going.
+const INSTRUCTIONS = `Read the agentloops://manual resource first. If run_start or voice_reply returns status:waiting you are the agent for those voices: see "You are the agent" in agentloops://manual/pipelines.md. Edits are applied and saved even when the project is invalid: read the returned errors (path, message, fix) and keep going.
 
 Rules:
 1. Inspect first: project_get (summary:true) and score_view before editing a song you did not just create.
@@ -35,8 +35,13 @@ export async function serve(o: { project?: string; scope: keyof typeof RANK; bud
   const LOCAL = new Set(["project_create", "project_open"]); // these pick which file THIS process works on; a studio's file is fixed
 
   /** Relay to the studio hosting our project file, else run here. A stale studio.json (dead pid, refused connection) is ignored and deleted. */
-  async function dispatch(name: string, args: any, ctx: Ctx, client: string) {
+  async function dispatch(name: string, args: any, ctx: Ctx, client: string, throwaway = false) {
     const file = host.st?.file ?? (o.project ? resolve(o.project) : null), info = file && !LOCAL.has(name) ? findStudio(file) : null;
+    if (!info && file && name === "audio_export" && !throwaway) { // audio needs a browser: a studio with no window serves the page headless Chromium renders, then closes
+      const { studio } = await import("./studio.ts");
+      const s = await studio({ file, port: 0 });
+      try { return await dispatch(name, args, ctx, client, true); } finally { await s.close(); }
+    }
     if (info) {
       const res = await fetch(`http://127.0.0.1:${info.port}/api/tool`, {
         method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${info.token}` }, signal: ctx.signal,
@@ -58,7 +63,9 @@ export async function serve(o: { project?: string; scope: keyof typeof RANK; bud
   }
 
   const server = new Server({ name: "agentloops", version: "0.0.1" }, { capabilities: { tools: {}, resources: {} }, instructions: INSTRUCTIONS });
-  server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: allowed.map(({ name, description, inputSchema }) => ({ name, description, inputSchema })) }));
+  // hints for clients that auto-approve: read tools change nothing; an edit can be undone, except writing audio files and dropping the undo stack
+  const annotations = (t: { name: string; scope: string }) => t.scope === "read" ? { readOnlyHint: true } : { readOnlyHint: false, destructiveHint: t.scope !== "edit" || ["audio_export", "project_open"].includes(t.name) };
+  server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: allowed.map((t) => ({ name: t.name, description: t.description, inputSchema: t.inputSchema, annotations: annotations(t) })) }));
   server.setRequestHandler(CallToolRequestSchema, async (req, extra) => {
     try {
       const name = req.params.name;
@@ -67,13 +74,18 @@ export async function serve(o: { project?: string; scope: keyof typeof RANK; bud
       let n = 0;
       const progress = token == null ? () => {} : (message: string) => { extra.sendNotification({ method: "notifications/progress", params: { progressToken: token, progress: ++n, message } }).catch(() => {}); };
       const out = await dispatch(name, req.params.arguments ?? {}, { source: `mcp:${client}`, signal: extra.signal, progress, scope: o.scope, budget: host.cap ?? undefined }, client);
-      return { content: [{ type: "text", text: typeof out === "string" ? out : JSON.stringify(out, null, 2) }] };
+      return { content: [{ type: "text", text: typeof out === "string" ? out : JSON.stringify(out) }] };
     } catch (e: any) { return { isError: true, content: [{ type: "text", text: e.message }] }; }
   });
-  server.setRequestHandler(ListResourcesRequestSchema, async () => ({ resources: [{ uri: "agentloops://manual", name: "AgentLoops manual", mimeType: "text/markdown", description: "Concepts, project format and the authoring loop" }] }));
+  const docs: Record<string, string> = { "agentloops://manual": linkRefs(MANUAL, "agentloops://manual/"), ...Object.fromEntries(Object.entries(REFS).map(([f, t]) => [`agentloops://manual/${f}`, t])) };
+  server.setRequestHandler(ListResourcesRequestSchema, async () => ({ resources: [
+    { uri: "agentloops://manual", name: "AgentLoops manual", mimeType: "text/markdown", description: "The song format, the tools, the studio and how to write a song" },
+    ...Object.keys(REFS).map((f) => ({ uri: `agentloops://manual/${f}`, name: f, mimeType: "text/markdown", description: "A reference file the manual links to" })),
+  ] }));
   server.setRequestHandler(ReadResourceRequestSchema, async (req) => {
-    if (req.params.uri !== "agentloops://manual") throw new Error(`unknown resource ${req.params.uri}`);
-    return { contents: [{ uri: req.params.uri, mimeType: "text/markdown", text: MANUAL }] };
+    const text = docs[req.params.uri];
+    if (text === undefined) throw new Error(`unknown resource ${req.params.uri}`);
+    return { contents: [{ uri: req.params.uri, mimeType: "text/markdown", text }] };
   });
   await server.connect(new StdioServerTransport());
 }

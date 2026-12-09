@@ -4,7 +4,7 @@ import { h, render } from "preact";
 import htm from "htm";
 import { Mixer, Monitor, Piano, Playlist, Rack, Tracer, clipsOf, selChannel } from "./panels.ts";
 import { Browser, ChannelWin, LoopPop, Menu, Picker, SlotEditor, loadCatalog, loadSongs, openLoop, openPicker, newPattern, patternMenu } from "./make.ts";
-import { blip, chime, click, preload, renderWav, setMetro, setOn, setVol, songMix, sound, heard, stopAll, unlock, voiceEnd, voiceStart } from "./sound.ts";
+import { blip, chime, click, preload, renderWav, setMetro, setOn, setVol, songMix, sound, heard, hush, stopAll, unlock, voiceEnd, voiceStart } from "./sound.ts";
 
 /** the score for a query string ("pattern=x" or "arrangement=y") */
 async function getScore(q: string) {
@@ -78,14 +78,15 @@ export const patLen = (pat: any) => (pat?.lengthSteps ?? 16) * STEP;
 
 type Run = { id?: string; running: boolean; start: number; end?: number; pos?: string; tick: number; at: number; pass: number; cost: number; budget?: number; pattern?: string;
   repeat?: number; pace?: number; voices: Map<number, any>; buses: Record<string, { frames: number; cost: number; errors: number; at?: number }>; summary?: any; error?: string };
-const newRun = (e?: any): Run => ({ id: e?.runId, running: !!e, start: e?.at ?? 0, tick: 0, at: e?.at ?? 0, pass: 0, cost: 0, budget: e?.budget, pattern: e?.pattern, repeat: e?.repeat, pace: e?.pace, voices: new Map(), buses: {} });
+const newRun = (e?: any): Run => ({ id: e?.runId, running: !!e, start: e?.at ?? 0, tick: e?.from ?? 0, at: e?.at ?? 0, pass: 0, cost: 0, budget: e?.budget, pattern: e?.pattern, repeat: e?.repeat, pace: e?.pace, voices: new Map(), buses: {} });
 export const S: any = {
   project: null, errors: [], takes: [], latest: null, events: [] as any[], file: "", serverPlaying: false,
   mode: "pat", pattern: null as string | null, channel: null as string | null, cache: false, voice: null as number | null, panel: "playlist",
-  run: newRun(), monitor: [] as any[], monitorBus: "master", monTab: "master", preview: new Map<string, string>(),
+  run: newRun(), monitor: [] as any[], monitorBus: "master", monTab: "master", mixTab: "channels", preview: new Map<string, string>(),
   runs: [] as any[], // one entry per run (a PAT repeat or a song play): {id, repeat, master: [frames], ended, cached}
   flash: new Set<string>(), lastHarness: null as any, bpm: null as number | null, showErrors: false,
   loop: null as any, repeats: 0, capUsd: null as number | null, notice: null as string | null, meters: {} as Record<string, any>, sendMode: "final",
+  from: 0, // song position (ticks): where SONG Play starts, set by clicking the Playlist ruler
   menu: null as any, picker: null as any, slotEd: null as any, pop2: null as any, wins: {} as Record<string, any>,
   connect: { res: {} as Record<string, any>, busy: null as string | null },
 };
@@ -102,11 +103,17 @@ export const patch = (ops: any[], summary: string, extra: object = {}): Promise<
 /** the PAT loop's spend cap: set by clicking the cost meter, else 3 x the run budget, else $1 (the server applies the same default) */
 export const loopCap = () => S.capUsd ?? (S.project?.budgets?.runUsd > 0 ? S.project.budgets.runUsd * 3 : 1);
 let warned = (() => { try { return sessionStorage.getItem("agentloops.loop.warned") === "1"; } catch { return false; } })();
+const songBody = (extra: object = {}) => ({ arrangement: S.project.arrangements?.[0]?.id, cache: S.cache ? "prefer" : "fresh", pace: "project", from: S.from, ...extra });
+/** FL's song position: a click on the Playlist ruler. Switches to SONG; a song that is playing restarts from there. */
+export function seek(t: number) {
+  S.from = t; S.mode = "song"; paint();
+  if (S.run.running && !S.run.pattern && !S.loop) { unlock(); post("/api/run", songBody({ restart: true })); }
+}
 function play() {
   unlock();
   if (playing()) return post("/api/stop");
   S.notice = null;
-  if (S.mode !== "pat") return post("/api/run", { arrangement: S.project.arrangements?.[0]?.id, cache: S.cache ? "prefer" : "fresh", pace: "project" });
+  if (S.mode !== "pat") return post("/api/run", songBody());
   if (!warned && (S.project.channels ?? []).some((c: any) => c.generator?.plugin === "llm.agent" && !c.mute)) { // once per session: looping real models costs money
     if (!confirm(`PAT play repeats this pattern until you stop it, and each repeat runs its llm.agent channels again, which costs money. Voices whose prompt and inputs did not change replay from the cache for free. The loop stops by itself at $${loopCap().toFixed(2)} (click the cost meter to change it). Play?`)) return;
     warned = true; try { sessionStorage.setItem("agentloops.loop.warned", "1"); } catch {}
@@ -125,6 +132,8 @@ export function relTick(r: Run, t: number) {
   const c = clipsOf().find((c: any) => t >= c.s && t < c.s + c.l) ?? clipsOf().findLast((c: any) => t >= c.s);
   return { pat: c?.ref, rel: c ? wrap(Math.min(t - c.s, c.l), Math.max(1, patLen(c.p))) : t };
 }
+/** FL pitch names: 60 is C5 (the same as src/project.ts) */
+export const pitchName = (k: number) => ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"][k % 12] + Math.floor(k / 12);
 export const noteKey = (pat: string, ch: string, key: number, rel: number) => `${pat}|${ch}|${key}|${rel}`;
 const audible = (ch: string) => { const cs: any[] = S.project?.channels ?? [], c = cs.find((x) => x.id === ch); return !!c && !c.mute && (!cs.some((x) => x.solo) || !!c.solo); };
 const plugin = (ch: string) => (S.project?.channels ?? []).find((c: any) => c.id === ch)?.generator?.plugin;
@@ -149,7 +158,7 @@ function applyEvent(e: any, live: boolean) {
     const id = `${e.runId}:${e.voice}`;
     if (e.type === "voice" && e.phase === "start" && audible(e.channel)) {
       const c = (S.project?.channels ?? []).find((x: any) => x.id === e.channel); // the note rings for its length at tempo, longer while the agent runs
-      voiceStart(id, e.key, plugin(e.channel), { sound: c?.sound, gain: c?.gain, vel: e.vel, pan: e.pan, text: e.text, bend: e.bend, ch: e.channel, dur: ((e.len ?? 0) * 60) / bpm() / 96, bpm: bpm(), mix: c?.mix, samples: S.sampleUrls?.[e.channel] }, e.at);
+      voiceStart(id, e.key, plugin(e.channel), { sound: c?.sound, gain: c?.gain, vel: e.vel, pan: e.pan, text: e.text, bend: e.bend, ch: e.channel, dur: ((e.len ?? 0) * 60) / bpm() / 96, off: ((e.offset ?? 0) * 60) / bpm() / 96, bpm: bpm(), mix: c?.mix, samples: S.sampleUrls?.[e.channel] }, e.at);
     }
     if (e.type === "voice" && e.phase === "end") voiceEnd(id, e.status === "failed" && audible(e.channel), e.at);
     if (e.type === "frame" && e.kind === "error") blip();
@@ -211,6 +220,7 @@ export const fl = (id: string) => (S.flash.has(id) ? " flash" : "");
 function setState(st: any, live: boolean) {
   const ids = live ? diff(S.project, st.project) : new Set<string>();
   Object.assign(S, { project: st.project, errors: st.errors, takes: st.takes, latest: st.latest, file: st.file, serverPlaying: st.running, loop: st.loop ?? null, sampleUrls: st.sampleUrls });
+  hush(audible); // a mute or solo edit silences (or restores) a sample that is already playing
   preload(st.project, st.sampleUrls); // the sample files the song plays start downloading when it opens or changes
   songMix(st.project?.mix);
   if (S.bpm != null && S.bpm === st.project?.clock?.bpm) S.bpm = null; // the tempo edit landed
@@ -228,11 +238,11 @@ const KEYS: Record<string, string> = Object.fromEntries(Object.entries(WINS).map
 function defaultWins() {
   // the Playlist's first tracks stay visible; rack and piano roll over its left side, Monitor right, Mixer bottom
   const W = innerWidth, H = innerHeight - 64, mw = Math.min(440, W * 0.3), chs: any[] = S.project?.channels ?? [];
-  const rh = 94 + 30 * Math.min(8, chs.length || 3), keys = Math.max(3, ...chs.map((c) => c.keymap?.length ?? 0)), py = 200 + rh;
+  const rh = 94 + 30 * Math.min(8, chs.length || 3), keys = Math.max(3, ...chs.map((c) => c.keymap?.length || 24)), py = 200 + rh;
   return {
     playlist: { open: true }, rack: { x: 124, y: 186, w: Math.min(700, W - mw - 150), h: rh, open: true, z: 3 },
     piano: { x: 124, y: py, w: Math.min(1000, W - mw - 150), h: Math.max(160, Math.min(H - 236 - py, 70 + 34 * Math.min(12, keys))), open: true, z: 2 },
-    mixer: { x: 12, y: H - 296, w: Math.min(W - mw - 36, Math.max(640, 40 + 126 * ((S.project?.mixer?.buses?.length ?? 0) + 1))), h: 288, open: true, z: 4 }, monitor: { x: W - mw - 12, y: 8, w: mw, h: H - 16, open: true, z: 5 },
+    mixer: { x: 12, y: H - 346, w: Math.min(W - mw - 36, Math.max(640, 40 + 126 * ((S.project?.mixer?.buses?.length ?? 0) + 1))), h: 338, open: true, z: 4 }, monitor: { x: W - mw - 12, y: 8, w: mw, h: H - 16, open: true, z: 5 },
     tracer: { x: 160, y: 120, w: Math.min(980, W - 320), h: 420, open: false, z: 1 }, browser: { x: 0, y: 0, w: 250, h: H, open: false, z: 6 },
   } as Record<string, any>;
 }
@@ -408,7 +418,7 @@ function App() {
       ${S.wins.playlist.open ? Playlist() : html`<p class="desk-empty">F5 shows the Playlist.</p>`}
       <${Win} id="rack" sub=${`${pat?.name ?? pat?.id ?? "no pattern"} · ${pat?.lengthSteps ?? 16} steps`}>${Rack()}<//>
       <${Win} id="piano" sub=${`${chName(ch ?? "")} · ${pat?.name ?? ""}`}>${Piano()}<//>
-      <${Win} id="mixer" sub=${`${(S.project?.mixer?.buses?.length ?? 0) + 1} buses · monitoring ${mb}`}>${Mixer()}<//>
+      <${Win} id="mixer" sub=${S.mixTab === "channels" ? `${S.project?.channels?.length ?? 0} channels` : `${(S.project?.mixer?.buses?.length ?? 0) + 1} buses · monitoring ${mb}`}>${Mixer()}<//>
       <${Win} id="tracer" sub=${S.latest ? `take ${S.latest.run.id}` : ""}>${Tracer()}<//>
       <${Win} id="monitor" sub=${S.monTab === "live" ? "live, this pass" : S.monTab === "bus" ? `bus ${mb}` : "Master"}>${Monitor()}<//>
       <${Win} id="browser" sub="drag or double-click">${Browser()}<//>

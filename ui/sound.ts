@@ -482,7 +482,7 @@ const release = (v: Voice, now: number, at: number) => {
 };
 /** play one note of any instrument at time t on rig r; sustained and sampled kinds (and the brushes swirl) are returned for release, one-shots handle themselves. vel only matters to sampled ones, the ride and `guitar`; `dur` (the note's seconds, 0 if unknown) only to `noise`, `growl` and a `choke`; `bpm` only to `wobble`, `text` only to `chop`, `growl` and `shout` */
 /** `mix`: the channel's mix settings (into its chain; its pan adds to the note's, clamped) */
-function note(r: Rig, kind: string, key: number, t: number, lvl: number, vel = 0.5, p = 0, ch = "", dur = 0, bpm = 120, text?: string, mix?: any, bend?: [number, number][], samples?: Samples) {
+function note(r: Rig, kind: string, key: number, t: number, lvl: number, vel = 0.5, p = 0, ch = "", dur = 0, bpm = 120, text?: string, mix?: any, bend?: [number, number][], samples?: Samples, off = 0) {
   if (bend) r = { ...r, bend: bend.map(([k, s]) => [t + (k * 60) / bpm / 96, s * 100]) };
   tempo(r.root, bpm);
   const x = mix ? chainOf(r.root, ch, kind, mix) : undefined;
@@ -494,14 +494,14 @@ function note(r: Rig, kind: string, key: number, t: number, lvl: number, vel = 0
   if (p) { const o = pan(r, p), q = pan(r, p); o.connect(r.out); q.connect(r.pump); r = { ...r, out: o, pump: q }; } // a panned note plays into its own panners (the reverb send stays centred; `duck` stays the real pump)
   if (KITS.includes(kind)) return drum(r, key, t, lvl, vel, kind, ch);
   if (kind === "shout") { shout(r, fileOf(kind, key, vel, text)!, t, lvl, vel); return null; }
-  if (kind === "sample") { sampleNote(r, samples, key, t, lvl, vel); return null; }
+  if (kind === "sample") { sampleNote(r, samples, key, t, lvl, vel, ch, off); return null; }
   if (ONESHOT.has(kind)) { (kind === "pluck" ? pluck : kind === "marimba" ? marimba : bell)(r, hz(key), t, lvl); return null; }
   if (SAMPLED[kind]) return sampled(r, kind, key, t, lvl, vel, p, dur);
   return sustain(r, kind, key, t, lvl, vel, p, dur, bpm, text);
 }
 
 const tones = new Map<string, Voice & { until: number }>();
-export type VoiceSound = { sound?: string; gain?: number; dur?: number; vel?: number; pan?: number; ch?: string; bpm?: number; text?: string; bend?: [number, number][]; mix?: any; samples?: Samples }; // mix, samples: the channel's; bend: pitch points [tick, semitones]
+export type VoiceSound = { sound?: string; gain?: number; dur?: number; vel?: number; pan?: number; ch?: string; bpm?: number; text?: string; bend?: [number, number][]; mix?: any; samples?: Samples; off?: number }; // off: seconds already played when a note starts partway (a sample seeks, the rest ignore it); mix, samples: the channel's; bend: pitch points [tick, semitones]
 const kindOf = (plugin: string, s?: string) => (s && s !== "auto" ? s : BY_PLUGIN[plugin] ?? "triangle");
 // Lookahead: an event carries the server clock (`at`, ms). Events play as far apart as the server sent them, LAG behind, so SSE and
 // main-thread jitter doesn't flam a chord or swing the drums; an event later than LAG plays at once.
@@ -521,7 +521,7 @@ export function voiceStart(id: string, key: number, plugin: string, o: VoiceSoun
   if (!live() || tones.has(id)) return;
   const kind = kindOf(plugin, o.sound);
   if (!ONESHOT.has(kind) && tones.size >= MAX) return;
-  const t = Math.max(ac!.currentTime, when(at) - late(o.mix)), v = note(R, kind, key ?? 60, t, o.gain ?? 1, o.vel, o.pan, o.ch, o.dur, o.bpm, o.text, o.mix, o.bend, o.samples);
+  const t = Math.max(ac!.currentTime, when(at) - late(o.mix)), v = note(R, kind, key ?? 60, t, o.gain ?? 1, o.vel, o.pan, o.ch, o.dur, o.bpm, o.text, o.mix, o.bend, o.samples, o.off);
   stats.started++;
   if (!v) { stats.stopped++; if (KITS.includes(kind) && (key === 35 || key === 36)) stats.kicks++; return; }
   tones.set(id, { ...v, until: t + Math.max(0.05, (o.dur ?? 0) * 0.92) }); stats.active = tones.size;
@@ -533,7 +533,13 @@ export function voiceEnd(id: string, failed = false, at?: number) {
   if (v && ac) { const t = when(at); release(v, ac.currentTime, Math.max(t, v.until)); tones.delete(id); stats.stopped++; stats.active = tones.size; }
   if (failed) blip();
 }
-export function stopAll() { for (const id of [...tones.keys()]) { tones.get(id)!.until = 0; voiceEnd(id); } }
+export function stopAll() {
+  for (const id of [...tones.keys()]) { tones.get(id)!.until = 0; voiceEnd(id); }
+  for (const v of heldSamples) { const t = ac!.currentTime; v.g.gain.setTargetAtTime(0, t, 0.01); try { v.src.stop(t + 0.06); } catch {} } // a long file (a vocal) keeps playing otherwise
+  heldSamples.clear();
+}
+/** Live mute/solo for sample voices already playing: each ramps to silence or back to its level (shorter sounds just skip their next notes). */
+export function hush(audible: (ch: string) => boolean) { if (ac) for (const v of heldSamples) v.g.gain.setTargetAtTime(audible(v.ch) ? v.level : 0, ac.currentTime, 0.015); }
 
 /** one-shot pluck: two detuned saws through a lowpass that snaps shut */
 function pluck(r: Rig, f: number, t: number, lvl: number) {
@@ -563,13 +569,17 @@ function cymbal(r: Rig, f: string, t: number, lvl: number, vel: number) {
   const src = r.c.createBufferSource(), g = gain(r, 1.4 * lvl * (0.5 + vel)); // the files are loudness-matched (scripts/samples.mjs), not peak-normalized
   src.buffer = b; src.connect(g); g.connect(r.out); send(r, g, 0.15); src.start(t);
 }
+const heldSamples = new Set<{ src: AudioBufferSourceNode; g: GainNode; ch: string; level: number }>(); // live sample voices, so Stop and mute reach a long file
 /** a `sample` channel's note: the file mapped to the key, or the nearest mapped key's repitched by the difference in semitones (so one mapping is a pitched sampler, several an FX kit), played to its end at the
- *  level it was recorded at (vel 0.5 is unity); skipped until its buffer has loaded. ponytail: no loop or gate mode, and the note's length is ignored; add one when a song needs a held loop */
-function sampleNote(r: Rig, samples: Samples | undefined, key: number, t: number, lvl: number, vel: number) {
+ *  level it was recorded at (vel 0.5 is unity), from `off` seconds in when it starts partway; skipped until its buffer has loaded. ponytail: no loop or gate mode, and the note's length is ignored; add one when a song needs a held loop */
+function sampleNote(r: Rig, samples: Samples | undefined, key: number, t: number, lvl: number, vel: number, ch = "", off = 0) {
   const m = mapped(samples, key), b = m && fetchSample(r.c, m[1]).b;
   if (!m || !b) return;
-  const src = r.c.createBufferSource(), g = gain(r, lvl * (0.5 + vel));
-  src.buffer = b; src.playbackRate.value = 2 ** ((key - m[0]) / 12); bendOn(r, src.detune); src.connect(g); g.connect(r.out); src.start(t);
+  const rate = 2 ** ((key - m[0]) / 12), at = off * rate; // `off` is song seconds; the file is `rate` times faster or slower
+  if (at >= b.duration) return;
+  const src = r.c.createBufferSource(), level = lvl * (0.5 + vel), g = gain(r, level);
+  src.buffer = b; src.playbackRate.value = rate; bendOn(r, src.detune); src.connect(g); g.connect(r.out); src.start(t, at);
+  if (r.c === ac) { const v = { src, g, ch, level }; heldSamples.add(v); src.onended = () => heldSamples.delete(v); }
 }
 /** a shout (file shout/<word>, from fileOf) layered three times, ±25 cents, 0-25 ms apart and spread across the stereo field, so a single voice reads as a gang. The key doesn't matter */
 function shout(r: Rig, f: string, t: number, lvl: number, vel: number) {

@@ -2,12 +2,12 @@
 import { spawn, spawnSync } from "node:child_process";
 import { accessSync, constants, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { delimiter, join } from "node:path";
+import { delimiter, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { harnessFiles, HARNESSES } from "./connect.ts";
-import { loadProject, pos, starter, STEP, validate, type Err } from "./project.ts";
-import { loggedRender } from "./sync.ts";
+import { KITS, loadProject, patLen, pitchName, pos, sectionsOf, starter, STEP, tickPos, validate, type Err } from "./project.ts";
+import { findStudio, loggedRender } from "./sync.ts";
 
 const USAGE = `usage:
   agentloops validate <file> [--json]
@@ -27,6 +27,28 @@ function load(file: string) {
 }
 function printErrors(errs: Err[]) {
   for (const e of errs) console.error(`${e.path || "/"}: ${e.message}\n    fix: ${e.fix}`);
+}
+
+/** One line per section of an arrangement: its span, patterns, parts (channels that play) and notes per bar. The manual asks for 6-8 parts at most. */
+function density(p: any, a: any): string[] {
+  let secs;
+  try { secs = sectionsOf(p, { arrangement: a.id }); } catch { return []; } // half-built project: no sections to show
+  const chs: any[] = p.channels ?? [], pats: any[] = p.patterns ?? [], soloed = chs.some((c) => c.solo);
+  const rows = secs.map((s) => {
+    const parts = new Set<string>(); let perBar = 0;
+    for (const id of s.patterns) {
+      const pat = pats.find((x) => x.id === id);
+      for (const [ch, v] of [...Object.entries<any[]>(pat.steps ?? {}), ...Object.entries<any[]>(pat.notes ?? {})]) {
+        const k = pat.steps?.[ch] === v ? v.filter(Boolean).length : v.length, c = chs.find((x) => x.id === ch);
+        if (!k || !c || c.mute || (soloed && !c.solo)) continue; // what the user hears: a muted guide melody doesn't count
+        perBar += k * 384 / patLen(pat); parts.add(ch);
+      }
+    }
+    return [`${s.from}–${s.to}`, s.patterns.map((id) => pats.find((x) => x.id === id).name ?? id).join(", "), parts.size, Math.round(perBar)] as const;
+  });
+  const w0 = Math.max(...rows.map((r) => r[0].length)), w1 = Math.max(...rows.map((r) => r[1].length));
+  return rows.length ? ["SECTIONS  parts · notes per bar", ...rows.map(([span, names, n, nb]) =>
+    `  ${span.padEnd(w0)}  ${names.padEnd(w1)}  ${String(n).padStart(2)} ${n === 1 ? "part " : "parts"} · ${nb} notes/bar${n > 8 ? `  ← ${n} parts: 6–8 at most` : ""}`)] : [];
 }
 
 /** Text view of arrangement, patterns and mixer (SPEC 10.4). */
@@ -53,6 +75,12 @@ export function score(p: any, onlyPattern?: string): string {
     const head = `ARRANGEMENT ${a.name ?? a.id}`, hw = Math.max(head.length, nw + 2) + 2;
     out.push(head.padEnd(hw) + Array.from({ length: nBars }, (_, i) => ("|" + (i + 1)).padEnd(w + 1)).join(""));
     for (const t of tracks) out.push(("  " + t).padEnd(hw) + Array.from({ length: nBars }, (_, i) => ("|" + (cells[t]?.[i] ?? "")).padEnd(w + 1)).join(""));
+    out.push(...density(p, a));
+    const mk = (Array.isArray(a.markers) ? a.markers : []).flatMap((m: any) => { const t = pos(m?.at); return t == null || typeof m.text !== "string" || !m.text.trim() ? [] : [{ t, text: m.text }]; }).sort((x: any, y: any) => x.t - y.t);
+    if (mk.length) {
+      const sec = (t: number) => Math.floor(t * 60 / (p.clock?.bpm ?? 120) / 96), w = Math.max(...mk.map((m: any) => tickPos(m.t).length));
+      out.push("MARKERS  the person's notes", ...mk.map((m: any) => `  ${tickPos(m.t).padEnd(w)}  ${Math.floor(sec(m.t) / 60)}:${String(sec(m.t) % 60).padStart(2, "0")}  ${m.text}`));
+    }
   }
   for (const pat of pats) {
     const n = pat.lengthSteps ?? 16;
@@ -68,7 +96,8 @@ export function score(p: any, onlyPattern?: string): string {
         const k = r.starts.filter((x) => x === s).length;
         return (k === 0 ? "·" : k === 1 ? "■" : "■" + "⁰¹²³⁴⁵⁶⁷⁸⁹"[k % 10]) + (s % 4 === 3 && s < n - 1 ? " " : "");
       }).join("");
-      const keys = (c?.keymap ?? []).filter((k: any) => r.keys.has(k.key)).map((k: any) =>
+      const keys = c && !c.keymap?.length ? [...r.keys].sort((x, y) => x - y).map((k) => KITS.includes(c.sound) ? k : pitchName(k)).join(" ") // an instrument channel: the keys it plays
+        : (c?.keymap ?? []).filter((k: any) => r.keys.has(k.key)).map((k: any) =>
         k.schema?.properties ? `${k.name} {${Object.keys(k.schema.properties).join(", ")}}` : k.name).join(" | ");
       return [`${chName(ch)}${ins ? ` ← ${ins}` : ""} → ${c?.output ?? "master"}`, grid, keys];
     });
@@ -201,6 +230,13 @@ async function main() {
   if (cmd === "install") return install();
   const file = cmd === "studio" ? positionals[0] ?? homeSong() : positionals[0];
   if (cmd === "studio") {
+    const running = findStudio(resolve(file));
+    if (running) { // a second `studio` on the same song shows the first one instead of failing on its port
+      const url = `http://127.0.0.1:${running.port}/`;
+      console.error(`agentloops studio: already open on this song at ${url}`);
+      if (!values["no-open"]) openWindow(url, values.browser);
+      return;
+    }
     const { studio } = await import("./studio.ts");
     let appWindow = false; // set once openWindow has launched an app window; only then does closing the window quit
     const s = await studio({ file, port: values.port ? Number(values.port) : 4870, onClosed: () => { if (appWindow) { console.error("agentloops studio: window closed, quitting"); process.exit(0); } } });

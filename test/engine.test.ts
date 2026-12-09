@@ -4,6 +4,7 @@ import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { render } from "../src/engine.ts";
+import { score } from "../src/cli.ts";
 import { validate } from "../src/project.ts";
 
 const p1 = () => JSON.parse(readFileSync(new URL("../examples/p1.alp.json", import.meta.url), "utf8"));
@@ -94,4 +95,91 @@ test("a validator retry's valid output is what the take records and the cache re
   assert.equal(r2.voicesRun, 0); // replayed the valid retry output, no fresh generation
   assert.equal(r2.cacheHits, 1);
   assert.deepEqual(r2.master[0].json, { approved: true });
+});
+
+test("an instrument channel is just {id, name, sound}: it takes any key 0-127, and its voices are named by FL pitch", async () => {
+  const p = {
+    format: "agentloops/1", name: "inst",
+    channels: [{ id: "i", name: "I", sound: "pluck" }],
+    patterns: [{ id: "p", steps: { i: [1] }, notes: { i: [{ start: 24, len: 24, key: 0, text: "lo" }, { start: 48, len: 24, key: 69, text: "mid" }, { start: 72, len: 24, key: 127, text: "hi" }] } }],
+    arrangements: [{ id: "m", clips: [{ ref: "p", start: 0, len: 384 }] }],
+  };
+  assert.deepEqual(validate(p), []);
+  const r = await render({ p, dir: tmp() });
+  assert.equal(r.voicesRun, 4);
+  assert.deepEqual(r.master.map((f: any) => f.text), ["", "lo", "mid", "hi"]); // the note text goes through; the step has none
+  const named = JSON.parse(JSON.stringify(p)); named.channels[0].generator = { plugin: "script", params: { code: "return ctx.note.name;" } };
+  assert.deepEqual((await render({ p: named, dir: tmp() })).master.map((f: any) => f.text), ["C5", "C0", "A5", "G10"]); // the default instruction's name, FL naming
+  p.patterns[0].notes.i[0].key = 128; (p.patterns[0].notes.i[1] as any).key = 1.5;
+  assert.deepEqual(validate(p).map((e) => e.path), ["/patterns/0/notes/i/0/key", "/patterns/0/notes/i/1/key"]);
+});
+
+test("a channel with a keymap still rejects a key outside it, and says the keymap can go", () => {
+  const p = JSON.parse(readFileSync(new URL("../examples/p1.alp.json", import.meta.url), "utf8"));
+  p.patterns[0].notes.critic[0].key = 99;
+  const e = validate(p).find((x) => x.path === "/patterns/0/notes/critic/0/key")!;
+  assert.match(e.message, /^Key 99 is not in the keymap of channel 'critic'$/);
+  assert.match(e.fix, /leave the keymap out/);
+});
+
+test("score: SECTIONS counts the audible parts and notes per bar of each section, and warns above 8 parts", () => {
+  const p = {
+    format: "agentloops/1", name: "dense",
+    channels: Array.from({ length: 10 }, (_, i) => ({ id: `c${i}`, name: `C${i}`, sound: "pluck", ...(i === 9 ? { mute: true } : {}) })),
+    patterns: [
+      { id: "a", name: "Wall", steps: { c0: [1, 1] }, notes: Object.fromEntries(Array.from({ length: 9 }, (_, i) => [`c${i + 1}`, [{ start: 0, key: 60 + i }]])) }, // c1-c8 play, c9 is muted
+      { id: "b", name: "Thin", lengthSteps: 32, notes: { c0: [{ start: 0 }, { start: 24 }], c1: [{ start: 0 }, { start: 24 }] } },
+    ],
+    arrangements: [{ id: "m", name: "Main", clips: [{ ref: "a", start: "1:01" }, { ref: "b", start: "2:01" }] }],
+  };
+  assert.deepEqual(validate(p), []);
+  const out = score(p), sec = out.split("\n").filter((l) => /^ {2}\d+:\d\d–/.test(l));
+  assert.match(out, /ARRANGEMENT Main[^]*\nSECTIONS {2}parts · notes per bar\n/);
+  assert.match(sec[0], /^ {2}1:01–2:01 +Wall +9 parts · 10 notes\/bar +← 9 parts: 6–8 at most$/); // 2 step notes + 8 notes: muted c9 is left out of both
+  assert.match(sec[1], /^ {2}2:01–4:01 +Thin +2 parts · 2 notes\/bar$/); // 4 notes over 2 bars; no warning
+  assert.equal(sec.length, 2);
+  p.channels[1].solo = true;
+  assert.match(score(p), /Wall +1 part {2}· /); // only the soloed channel counts
+  assert.ok(!score(p, "a").includes("SECTIONS")); // a pattern filter leaves it out
+});
+
+test("markers: validate flags a bad position, empty text and a non-array; score lists good ones by position and time", () => {
+  const p: any = {
+    format: "agentloops/1", name: "m", clock: { bpm: 120 }, channels: [{ id: "c", name: "C", sound: "pluck" }],
+    patterns: [{ id: "a", steps: { c: [1] } }],
+    arrangements: [{ id: "m", name: "Main", clips: [{ ref: "a", start: "1:01" }], markers: [{ at: "9:01", text: "vocal too quiet here" }, { at: 96, text: "kick is late" }] }],
+  };
+  assert.deepEqual(validate(p), []);
+  const out = score(p);
+  assert.match(out, /MARKERS {2}the person's notes\n {2}1:05 {2}0:00 {2}kick is late\n {2}9:01 {2}0:16 {2}vocal too quiet here/); // sorted by tick
+  p.arrangements[0].markers = [{ at: "0:00", text: "x" }, { at: "2:01", text: "  " }, { text: "no at" }, null];
+  assert.deepEqual(validate(p).map((e) => e.path), ["/arrangements/0/markers/0/at", "/arrangements/0/markers/1/text", "/arrangements/0/markers/2/at", "/arrangements/0/markers/3/at", "/arrangements/0/markers/3/text"]);
+  assert.ok(!score(p).includes("MARKERS")); // bad ones are skipped, no crash
+  p.arrangements[0].markers = "nope";
+  assert.deepEqual(validate(p).map((e) => e.path), ["/arrangements/0/markers"]);
+  assert.ok(!score(p).includes("MARKERS"));
+});
+
+test("from: earlier notes don't run, a note sounding at from starts partway in (offset), a note at from runs normally, and the first barrier is at from", async () => {
+  const p = {
+    format: "agentloops/1", name: "from", channels: [{ id: "v", name: "V", sound: "pluck" }],
+    patterns: [{ id: "p", notes: { v: [{ start: 0, len: 96, key: 60, text: "before" }, { start: 96, len: 192, key: 60, text: "straddle" }, { start: 192, len: 24, key: 60, text: "at" }, { start: 300, len: 24, key: 60, text: "after" }] } }],
+    arrangements: [{ id: "m", clips: [{ ref: "p", start: 0, len: 384 }] }],
+  };
+  assert.deepEqual(validate(p), []);
+  const ev: any[] = [];
+  await render({ p, dir: tmp() }, { from: 192, onEvent: (e) => ev.push(e) });
+  assert.equal(ev.find((e) => e.type === "barrier").tick, 192);
+  assert.equal(ev.filter((e) => e.type === "barrier" && e.tick < 192).length, 0);
+  const starts = ev.filter((e) => e.type === "voice" && e.phase === "start").sort((a, b) => a.tick - b.tick);
+  assert.deepEqual(starts.map((e) => e.text), ["straddle", "at", "after"]);
+  assert.deepEqual(starts.map((e) => [e.tick, e.len, e.offset]), [[96, 96, 96], [192, 24, undefined], [300, 24, undefined]]); // tick stays the note's own start; len is what remains
+  const all: any[] = [];
+  await render({ p, dir: tmp() }, { onEvent: (e) => all.push(e) });
+  assert.equal(all.filter((e) => e.type === "voice" && e.phase === "start").length, 4); // no from: unchanged
+  assert.ok(all.every((e) => e.offset === undefined));
+  const lp = { ...p, arrangements: [{ id: "m", clips: [{ ref: "p", start: 0, len: 384, loop: { max: 2 } }, { ref: "p", start: 384, len: 384 }] }] }, lev: any[] = []; // a loop that ends at from doesn't rewind
+  await render({ p: lp, dir: tmp() }, { from: 384, onEvent: (e) => lev.push(e) });
+  assert.deepEqual(lev.filter((e) => e.type === "voice" && e.phase === "start").map((e) => e.tick).sort((a, b) => a - b), [384, 480, 576, 684]);
+  assert.equal(lev.filter((e) => e.type === "pass").length, 0);
 });

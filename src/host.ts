@@ -1,14 +1,14 @@
 // The Studio host: owns the project, one undo stack for every source, runs, the harness bridge and the tool implementations.
 // `agentloops mcp` (headless) and `agentloops studio` each create one; the MCP process relays to the studio's when one is open (see mcp.ts).
 import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { score } from "./cli.ts";
 import { saveAudio, wavSeconds, which } from "./export.ts";
-import { measure, type Span } from "./loudness.ts";
+import { measure } from "./loudness.ts";
 import { checkSchema } from "./mixer.ts";
-import { BAR, STEP, compile, loadProject, starter, validate, type Err } from "./project.ts";
+import { loadProject, pos, sectionsOf, starter, validate, type Err } from "./project.ts";
 import { appendEvent, loggedRender, refresh, writeJson } from "./sync.ts";
 import { openTakes } from "./takes.ts";
 
@@ -89,30 +89,46 @@ const PANELS = ["playlist", "rack", "pianoroll", "mixer", "tracer", "monitor"];
 const NO_STUDIO = "no studio open: run `agentloops studio <file>` to see it";
 const NO_EXPORT = "open the studio (`agentloops studio <file>`) to export audio: it renders the sound in a browser";
 const EXPORT_FILE = /^[\w.-]+\.(mp3|wav)$/, STEM_DIR = /^\w[\w.-]*$/, STEM = /^\d\d+-.*\.wav$/; // a stem is <nn>-<channel id>.wav, nn its place in the channel list
-/** ticks as "bar:step" or "bar:step:tick" (the reverse of pos()) */
-const tickPos = (t: number) => { const r = t % BAR, s = `${Math.floor(t / BAR) + 1}:${String(Math.floor(r / STEP) + 1).padStart(2, "0")}`; return r % STEP ? `${s}:${r % STEP}` : s; };
-/** The render's sections: every clip edge cuts the timeline; each piece that some clip covers is one section, with its span in seconds at the song's tempo */
-function sectionsOf(p: any, o: { arrangement?: string; pattern?: string }) {
-  const clips: { patternId: string; start: number; len: number }[] = compile(p, o).clips;
-  const cuts = [...new Set(clips.flatMap((c) => [c.start, c.start + c.len]))].sort((x, y) => x - y), sec = (t: number) => t * 60 / (p.clock?.bpm ?? 120) / 96;
-  const out: { from: string; to: string; patterns: string[]; span: Span }[] = [];
-  for (let i = 0; i + 1 < cuts.length; i++) {
-    const [a, b] = [cuts[i], cuts[i + 1]], covering = clips.filter((c) => c.start <= a && c.start + c.len >= b);
-    if (covering.length) out.push({ from: tickPos(a), to: tickPos(b), patterns: [...new Set(covering.map((c) => c.patternId))], span: [sec(a), sec(b)] });
-  }
-  return out;
-}
 const clip = (s: any, n = 200) => { s = typeof s === "string" ? s : JSON.stringify(s); return s == null ? s : s.length > n ? s.slice(0, n) + "…" : s; };
 // validate() is not shape-hardened; a crash on a half-built project is reported as one error instead of rejecting the edit
 export const check = (p: any): Err[] => { try { return validate(p); } catch (e: any) { return [{ path: "/", message: `project cannot be validated: ${e.message}`, fix: "Check the types of the fields you just edited (arrays vs objects vs strings)" }]; } };
 
+const arr = (x: any): any[] => (Array.isArray(x) ? x : []);
+// the per-channel mix a studio or MCP edit keeps over a script's rewrite (see cur): [path in the channel, name in the reload summary]
+const MIXED: [string[], string][] = [[["gain"], "volume"], [["mute"], "mute"], [["solo"], "solo"], [["mix", "pan"], "pan"], [["mix", "reverb"], "reverb"], [["mix", "delay"], "delay"]];
+const getAt2 = (c: any, path: string[]) => path.reduce((o, k) => o?.[k], c);
+function setAt2(c: any, [k, k2]: string[], v: any) {
+  if (!k2) { if (v === undefined) delete c[k]; else c[k] = v; }
+  else if (v !== undefined) (c[k] ??= {})[k2] = v;
+  else if (c[k]) { delete c[k][k2]; if (!Object.keys(c[k]).length) delete c[k]; }
+}
+/** three-way merge: where `old` (the project before a reload) differs from `base` (as the script last wrote it) and `fresh` (the reloaded file) still equals `base`, `fresh` takes `old`'s value. Returns what it kept, like "drums volume". */
+function keepMix(old: any, fresh: any, base: any): string[] {
+  const kept: string[] = [], by = (p: any) => new Map(arr(p?.channels).map((c: any) => [c?.id, c]));
+  const o = by(old), b = by(base), by2 = (p: any) => new Map(arr(p?.arrangements).map((a: any) => [a?.id, a]));
+  for (const c of arr(fresh.channels)) {
+    if (!c || !o.has(c.id) || !b.has(c.id)) continue;
+    for (const [path, label] of MIXED) {
+      const ov = getAt2(o.get(c.id), path), bv = getAt2(b.get(c.id), path);
+      if (!isDeepStrictEqual(ov, bv) && isDeepStrictEqual(getAt2(c, path), bv)) { setAt2(c, path, ov); kept.push(`${c.id} ${label}`); }
+    }
+  }
+  const oa = by2(old), ba = by2(base);
+  for (const a of arr(fresh.arrangements)) {
+    if (!a || !oa.has(a.id) || !ba.has(a.id)) continue;
+    const ov = oa.get(a.id).markers, bv = ba.get(a.id).markers;
+    // ponytail: a missing `markers` and an empty one count as equal (the sample song has `markers: []`)
+    if (!isDeepStrictEqual(ov ?? [], bv ?? []) && isDeepStrictEqual(a.markers ?? [], bv ?? [])) { if (ov === undefined) delete a.markers; else a.markers = ov; kept.push(`${a.id} markers`); }
+  }
+  return kept;
+}
+
 function outline(p: any) {
-  const arr = (x: any): any[] => (Array.isArray(x) ? x : []);
   return {
     name: p.name, seed: p.seed, budgets: p.budgets, toolServers: Object.keys(p.tools ?? {}),
-    channels: arr(p.channels).map((c) => ({ id: c.id, name: c.name, plugin: c.generator?.plugin, keys: arr(c.keymap).map((k: any) => `${k.key}:${k.name}`), inputs: arr(c.inputs).map((i: any) => i.bus), output: c.output ?? "master" })),
+    channels: arr(p.channels).map((c) => ({ id: c.id, name: c.name, plugin: c.generator?.plugin, sound: c.sound, gain: c.gain, mute: c.mute, solo: c.solo, pan: c.mix?.pan, keys: arr(c.keymap).map((k: any) => `${k.key}:${k.name}`), inputs: arr(c.inputs).map((i: any) => i.bus), output: c.output ?? "master" })),
     patterns: arr(p.patterns).map((x) => ({ id: x.id, lengthSteps: x.lengthSteps ?? 16, loop: x.loop, channels: [...Object.keys(x.steps ?? {}), ...Object.keys(x.notes ?? {})] })),
-    arrangements: arr(p.arrangements).map((a) => ({ id: a.id, clips: arr(a.clips).map((c: any) => `${c.ref}@${c.start ?? 0}`) })),
+    arrangements: arr(p.arrangements).map((a) => ({ id: a.id, clips: arr(a.clips).map((c: any) => `${c.ref}@${c.start ?? 0}`), ...(arr(a.markers).length && { markers: arr(a.markers).map((m: any) => ({ at: m?.at, text: m?.text })) }) })),
     buses: [...arr(p.mixer?.buses), { id: "master", ...(p.mixer?.master ?? {}) }].map((b) => ({ id: b.id, slots: arr(b.slots).map((s: any) => s.plugin), sends: arr(b.sends).map((s: any) => `${s.to}:${s.mode}`) })),
   };
 }
@@ -124,17 +140,31 @@ type Undo = { snap: string; source: string; tool: string; summary: string };
 export function createHost(o: { file?: string; scope: keyof typeof RANK; budget?: number | null; notify?: (type: "state" | "tail" | "focus", data?: any) => void }) {
   const cap = o.budget === undefined ? 5 : o.budget; // ponytail: default spend cap per run_start when --budget is not given; null (the studio's Play) means only the project's runUsd
   const notify: NonNullable<typeof o.notify> = (t, d) => { try { o.notify?.(t, d); } catch {} };
-  let st: { file: string; p: any; ver?: string | null; undo: Undo[] } | null = null;
-  // reload first if another process (a headless MCP, an editor) changed the file, so a stale copy never overwrites its edits.
-  // ponytail: undo snapshots stay whole-project copies, so undo after an outside edit also reverts that edit
-  const cur = () => st ? refresh(st) : (() => { throw new Error("no project is open: call project_create or project_open first"); })();
-  const open = (file: string) => { st = { file: resolve(file), p: null, undo: [] }; st.p = loadProject(file).p; return refresh(st); };
+  let st: { file: string; p: any; ver?: string | null; undo: Undo[]; base?: any } | null = null; // base: the project as last read from an outside write (see cur)
+  const snapshot = (p: any, u: Omit<Undo, "snap">) => { st!.undo.push({ snap: JSON.stringify(p), ...u }); if (st!.undo.length > 100) st!.undo.shift(); }; // ponytail: 100 snapshots, whole-project copies
+  // reload first if another program changed the file (a song's generator script, an editor), so a stale copy never overwrites its edits.
+  // The reload is one undoable edit, so an agent can write the file and `undo` still steps back over it.
+  const cur = () => {
+    if (!st) throw new Error("no project is open: call project_create or project_open first");
+    const { p, ver } = st;
+    refresh(st);
+    if (ver != null && st.ver !== ver) {
+      const read = structuredClone(st.p), kept = st.base ? keepMix(p, st.p, st.base) : [];
+      const u = { source: "file", tool: "reload", summary: `${basename(st.file)} changed on disk${kept.length ? `; kept the studio's changes: ${kept.join(", ")}` : ""}` };
+      snapshot(p, u);
+      st.base = read;
+      if (kept.length) write(); // ponytail: a script writing in this instant loses that write; rare, and the next rerun restores it
+      try { appendEvent(dirname(st.file), { type: "edit", ...u }); } catch {}
+    }
+    return st;
+  };
+  const open = (file: string) => { st = { file: resolve(file), p: null, undo: [] }; st.p = loadProject(file).p; st.base = structuredClone(st.p); return refresh(st); };
   const write = () => { st!.ver = writeJson(st!.file, st!.p); };
   /** Apply `fn` to a clone; on success snapshot for undo (labelled with who did it), swap in, write to disk. Validation errors never reject an edit. */
   const edit = (fn: (p: any) => any, c: Ctx) => {
     const s = cur(), next = structuredClone(s.p), out = fn(next) ?? {};
     if (!next || typeof next !== "object" || Array.isArray(next)) throw new Error("the project must stay a JSON object");
-    s.undo.push({ snap: JSON.stringify(s.p), source: c.source, tool: c.tool!, summary: c.summary! }); if (s.undo.length > 100) s.undo.shift(); // ponytail: 100 snapshots, whole-project copies
+    snapshot(s.p, { source: c.source, tool: c.tool!, summary: c.summary! });
     s.p = next; write(); notify("state");
     return editResult(out);
   };
@@ -244,11 +274,11 @@ export function createHost(o: { file?: string; scope: keyof typeof RANK; budget?
         if (existsSync(file)) throw new Error(`${file} already exists: use project_open`);
         const p: any = starter(a.name ?? "My Song");
         if (a.starter === false) Object.assign(p, { channels: [], patterns: [], arrangements: [] });
-        st = { file, p, undo: [] }; write();
+        st = { file, p, undo: [], base: structuredClone(p) }; write();
         return editResult({ file });
       },
     },
-    { name: "project_open", scope: "edit", description: "Open an existing project file (resets the undo stack).", inputSchema: obj({ path: S }, ["path"]), run: (a: any) => { const s = open(a.path); return editResult({ file: s.file }); } },
+    { name: "project_open", scope: "edit", description: "Open another project file (resets the undo stack). Not needed after a script rewrote the open song's file: that change is loaded as one undoable edit on your next call.", inputSchema: obj({ path: S }, ["path"]), run: (a: any) => { const s = open(a.path); return editResult({ file: s.file }); } },
     { name: "project_patch", scope: "edit", description: "Apply RFC 6902 JSON Patch ops (add, remove, replace, move, copy, test) atomically. Covers any field; paths are JSON Pointers like /channels/0/name. Rejected only if an op is malformed or fails.", inputSchema: obj({ ops: { type: "array" } }, ["ops"]), run: (a: any, c: Ctx) => edit((p) => { const r = applyPatch(p, a.ops); if (r !== p) throw new Error("replacing the whole document is not supported; patch its fields"); }, c) },
     {
       name: "project_replace", scope: "edit",
@@ -261,7 +291,7 @@ export function createHost(o: { file?: string; scope: keyof typeof RANK; budget?
         return edit((p) => { for (const k of Object.keys(p)) delete p[k]; Object.assign(p, structuredClone(np)); }, c);
       },
     },
-    upsertTool("channel", "A channel is {id, name, generator:{plugin, params}, keymap:[{key,name,template,schema?}], inputs:[{bus,window,select,as}], context, output, polyphony, retries, onFail}."),
+    upsertTool("channel", "An instrument channel needs only {id, name, sound}: it plays any key and passes its note text on. An agent channel is {id, name, generator:{plugin, params}, keymap:[{key,name,template,schema?}], inputs:[{bus,window,select,as}], context, output, polyphony, retries, onFail}; keymap and generator are for agent channels."),
     upsertTool("pattern", "A pattern is {id, name, lengthSteps, loop?:{max, until?}, steps?:{channel:[0|1,..]}, notes?:{channel:[{start,len,key,bend?,when?,pass?,slide?}]}}."),
     upsertTool("bus", 'A bus is {id, name, slots:[{plugin, params}], sends:[{to, mode: all|final|sidechain}], join}. id "master" configures the implicit Master bus.'),
     upsertTool("arrangement", "An arrangement is {id, name, tracks:[{name}], clips:[{type:'pattern', ref, track, start, len?, loop?}]}."),
@@ -278,7 +308,7 @@ export function createHost(o: { file?: string; scope: keyof typeof RANK; budget?
     // export (renders in the studio's browser)
     {
       name: "audio_export", scope: "edit",
-      description: "Render the song (default: the first arrangement) or one pattern to an audio file in the project's folder, with the studio's instruments. Needs an open studio (a browser renders it: a connected tab, else headless Chromium). About 0.3x the song's length (slower if a Firefox tab renders it), progress is reported. file: a plain name like song.mp3 (no path; default: the song name + .mp3). format mp3 (needs ffmpeg on PATH, else you get the WAV and a note) or wav. Refuses to overwrite unless overwrite:true. Returns {file (absolute), format, seconds, bytes, renderedBy: tab|headless, lufs (integrated loudness), peakDb (sample peak, dBFS), sections: [{from, to, patterns, lufs, peakDb}]}: a quiet drop shows as a lower lufs than the chorus, and the drop should usually be the loudest section. Plays the score as written (mute/solo apply; when/pass conditions are not evaluated). stems:true instead writes one WAV per channel that sounds (mute/solo apply) into a folder (file: a plain folder name, default <song>-stems), named <nn>-<channel id>.wav (nn: its place in the channel list), all the length of the mix from the song's start: pre-master (no limiter), each with its own reverb and delay, ducked by the kick like in the mix; they sum to the mix before the master stage. One render per stem, in one browser. overwrite:true replaces the folder's old stems. Returns {folder, stems: [{channel, file, lufs, sections: [lufs per section]}], sections: [{from, to, patterns}], seconds, renderedBy}: each stem's lufs and per-section lufs show which part is missing or too quiet.",
+      description: "Render the song (default: the first arrangement) or one pattern to an audio file in the project's folder, with the studio's instruments. A browser renders it: the open studio's tab, else headless Chromium (also when no studio is open). About 0.3x the song's length (slower if a Firefox tab renders it), progress is reported. file: a plain name like song.mp3 (no path; default: the song name + .mp3). format mp3 (needs ffmpeg on PATH, else you get the WAV and a note) or wav. Refuses to overwrite unless overwrite:true. Returns {file (absolute), format, seconds, bytes, renderedBy: tab|headless, lufs (integrated loudness), peakDb (sample peak, dBFS), sections: [{from, to, patterns, lufs, peakDb}]}: a quiet drop shows as a lower lufs than the chorus, and the drop should usually be the loudest section. Plays the score as written (mute/solo apply; when/pass conditions are not evaluated). stems:true instead writes one WAV per channel that sounds (mute/solo apply) into a folder (file: a plain folder name, default <song>-stems), named <nn>-<channel id>.wav (nn: its place in the channel list), all the length of the mix from the song's start: pre-master (no limiter), each with its own reverb and delay, ducked by the kick like in the mix; they sum to the mix before the master stage. One render per stem, in one browser. overwrite:true replaces the folder's old stems. Returns {folder, stems: [{channel, file, lufs, sections: [lufs per section]}], sections: [{from, to, patterns}], seconds, renderedBy}: each stem's lufs and per-section lufs show which part is missing or too quiet.",
       inputSchema: obj({ file: S, format: S, arrangement: S, pattern: S, overwrite: B, stems: B }),
       run: async (a: any, c: Ctx) => {
         if (!h.render) throw new Error(NO_EXPORT);
@@ -322,20 +352,23 @@ export function createHost(o: { file?: string; scope: keyof typeof RANK; budget?
     // run
     {
       name: "run_start", scope: "run",
-      description: "Play an arrangement (default: the first) or loop one pattern. Spends money if channels use llm.agent: budget is capped by the server's --budget. wait:true (default) blocks and sends progress notifications at each barrier and pass; cancelling the call stops the run. wait:false returns a runId for run_status / run_stop. If the project has harness channels, YOU are their agent: the call returns {status: \"waiting\", waiting: [requests]} as soon as the run needs you (do the work, answer with voice_reply), cancelling it leaves the run going, and wait:false is resumed with voice_reply({replies: []}) or run_status. Refuses to start while project_validate reports errors. pace: \"project\" (or a BPM number) plays no faster than the project tempo (clock.bpm, default 120): pass it when the user is watching in the studio; omit it for headless work.",
-      inputSchema: obj({ arrangement: S, pattern: S, input: {}, cache: S, budget: N, wait: B, pace: {} }),
+      description: "Play an arrangement (default: the first) or loop one pattern. Spends money if channels use llm.agent: budget is capped by the server's --budget. wait:true (default) blocks and sends progress notifications at each barrier and pass; cancelling the call stops the run. wait:false returns a runId for run_status / run_stop. If the project has harness channels, YOU are their agent: the call returns {status: \"waiting\", waiting: [requests]} as soon as the run needs you (do the work, answer with voice_reply), cancelling it leaves the run going, and wait:false is resumed with voice_reply({replies: []}) or run_status. Refuses to start while project_validate reports errors. pace: \"project\" (or a BPM number) plays no faster than the project tempo (clock.bpm, default 120): pass it when the user is watching in the studio; omit it for headless work. from: start at this position (ticks or \"bar:step[:tick]\"); notes before it don't run, and a note already sounding there (a long sample such as a vocal) starts partway in.",
+      inputSchema: obj({ arrangement: S, pattern: S, input: {}, cache: S, budget: N, wait: B, pace: {}, from: {} }),
       run: async (a: any, c: Ctx) => {
         const s = cur(), errors = check(s.p);
         if (errors.length) throw new Error(`fix the project first (${errors.length} errors):\n${JSON.stringify(errors, null, 2)}`);
         if (a.cache != null && !["fresh", "prefer"].includes(a.cache)) throw new Error('cache must be "fresh" or "prefer"');
         const pace = a.pace === "project" ? (s.p.clock?.bpm ?? 120) : a.pace;
         if (pace != null && !(typeof pace === "number" && pace > 0)) throw new Error('pace must be "project" or a BPM number > 0');
+        const from = a.from == null ? undefined : pos(a.from);
+        if (from === null) throw new Error('from must be a tick count or "bar:step[:tick]" (e.g. "5:01")');
+        if (from != null && a.pattern) throw new Error("from only applies to an arrangement run, not a pattern");
         const wait = a.wait !== false, caps = [a.budget, s.p.budgets?.runUsd, c.budget ?? cap].filter((x) => x != null), budget = caps.length ? Math.min(...caps) : undefined;
         const r: any = { id: randomUUID().slice(0, 8), repeat: c.repeat, status: "running", ac: new AbortController(), pass: 0, costUsd: 0, pos: null, started: Date.now(), waiting: new Map<number, any>(), wakers: new Set<() => void>(),
           bridged: (s.p.channels ?? []).some((c: any) => c.generator?.plugin === "harness") };
         runs.set(r.id, r);
         r.promise = loggedRender({ p: structuredClone(s.p), dir: dirname(s.file) }, {
-          arrangement: a.arrangement, pattern: a.pattern, input: a.input, cache: a.cache, budget, pace, signal: r.ac.signal, runId: r.id, harness: bridge(r),
+          arrangement: a.arrangement, pattern: a.pattern, input: a.input, cache: a.cache, budget, pace, from, signal: r.ac.signal, runId: r.id, harness: bridge(r),
           onEvent: (e) => {
             r.pass = e.pass; r.costUsd = e.costUsd; if (e.pos) r.pos = e.pos;
             if (e.type !== "voice") r.notify?.(e);

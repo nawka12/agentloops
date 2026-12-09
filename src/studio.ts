@@ -11,7 +11,7 @@ import { harnessFiles, HARNESSES } from "./connect.ts";
 import { exporter, MAX_WAV, wavSeconds } from "./export.ts";
 import { applyPatch, check, createHost, PLUGINS, RANK } from "./host.ts";
 import { AUDIO_TYPES, badSamplePath, compile, starter } from "./project.ts";
-import { appendEvent, eventsFile, refresh, studioFile, writeJson } from "./sync.ts";
+import { appendEvent, eventsFile, studioFile, writeJson } from "./sync.ts";
 import { openTakes } from "./takes.ts";
 
 const UI = new URL("../ui/", import.meta.url);
@@ -73,7 +73,8 @@ export async function studio(o: { file: string; port?: number; onClosed?: () => 
   const playing = () => !!loop || [...host.runs.values()].some((r) => r.status === "running");
   // PAT Play loops until Stop, like FL: each repeat is a fresh paced run of the *current* project (edits land on the next repeat), cached voices replay free.
   // A loop-wide spend cap (default 3 x budgets.runUsd, else $1) and an optional repeat count end it too; each repeat's budget is what is left of the cap.
-  let loop: { stop: boolean } | null = null, loopInfo: any = null;
+  let loop: { stop: boolean } | null = null, loopInfo: any = null, loopEnd: Promise<void> | null = null;
+  const stopAll = async () => { if (loop) loop.stop = true; if (host.runs.size) await host.call("run_stop", {}, { source: "studio" }); };
   async function patLoop(pattern: string, pace: unknown, o: { cap?: number; repeats?: number; cache?: string }) {
     const me = (loop = { stop: false }), rb = host.cur().p.budgets?.runUsd;
     const info = (loopInfo = { pattern, capUsd: o.cap! > 0 ? o.cap! : rb > 0 ? rb * 3 : 1, repeats: o.repeats! > 0 ? Math.floor(o.repeats!) : null, spentUsd: 0, repeat: 0, running: true, reason: null as string | null });
@@ -105,7 +106,7 @@ export async function studio(o: { file: string; port?: number; onClosed?: () => 
 
   // watch the project file (dir watch: atomic renames replace the inode) and tail the event log
   let t1: any, t2: any, offset = existsSync(log) ? statSync(log).size : 0;
-  const w1 = watch(dir, (_e, f) => { if (f !== basename(file)) return; clearTimeout(t1); t1 = setTimeout(() => { const v = host.st!.ver; refresh(host.st!); if (host.st!.ver !== v) send("state", state()); }, 60); });
+  const w1 = watch(dir, (_e, f) => { if (f !== basename(file)) return; clearTimeout(t1); t1 = setTimeout(() => { const v = host.st!.ver; host.cur(); if (host.st!.ver !== v) send("state", state()); }, 60); }); // cur() loads an outside rewrite as one undoable edit
   function tail() {
     if (existsSync(log) && statSync(log).size < offset) offset = 0; // truncated or deleted by hand
     const r = readEvents(offset); offset = r.size;
@@ -190,18 +191,22 @@ export async function studio(o: { file: string; port?: number; onClosed?: () => 
     },
     "POST /api/run": async (req, res) => {
       const a = await body(req);
+      if (playing() && a.restart === true) { // stop, then wait until nothing plays: a run's promise settles after its status, the loop's after its last repeat
+        await stopAll();
+        await Promise.all([loopEnd, ...[...host.runs.values()].map((r) => r.promise)]);
+      }
       if (playing()) return json(res, 409, { error: "a run is already playing" });
       if (a.pattern) {
         const errors = check(host.cur().p);
         if (errors.length) throw new Error(`fix the project first (${errors.length} errors)`);
-        patLoop(a.pattern, a.pace, { cap: a.capUsd, repeats: a.repeats, cache: a.cache });
+        loopEnd = patLoop(a.pattern, a.pace, { cap: a.capUsd, repeats: a.repeats, cache: a.cache });
         json(res, 202, { ok: true, loop: true });
       } else {
-        await host.call("run_start", { arrangement: a.arrangement, cache: a.cache, pace: a.pace, wait: false }, { source: "studio" });
+        await host.call("run_start", { arrangement: a.arrangement, cache: a.cache, pace: a.pace, from: a.from, wait: false }, { source: "studio" });
         json(res, 202, { ok: true });
       }
     },
-    "POST /api/stop": async (_q, res) => { if (loop) loop.stop = true; if (host.runs.size) await host.call("run_stop", {}, { source: "studio" }); json(res, 200, { ok: true }); },
+    "POST /api/stop": async (_q, res) => { await stopAll(); json(res, 200, { ok: true }); },
     "GET /api/catalog": (_q, res) => json(res, 200, { plugins: PLUGINS, presets: presets() }),
     "GET /api/songs": (_q, res) => json(res, 200, { current: basename(file), demos: songs(fileURLToPath(DEMOS)), local: songs(dir) }),
     // switch the studio's song: a bundled demo is copied into the project folder first (never clobbering), so demos are never edited in place
@@ -285,7 +290,7 @@ export async function studio(o: { file: string; port?: number; onClosed?: () => 
     const host = `127.0.0.1:${port}`, origin = req.headers.origin;
     if (![host, `localhost:${port}`].includes(req.headers.host ?? "") || (origin && origin !== `http://${req.headers.host}`)
       || (req.method === "POST" && !String(req.headers["content-type"]).startsWith("application/json") && !(req.headers["content-type"] === "audio/wav" && /^\/api\/export\/\w+(\/stem\?ch=[^&]*)?$/.test(req.url ?? "")))) return json(res, 403, { error: "forbidden" });
-    const url = new URL(req.url ?? "/", "http://x");
+    const url = new URL(`http://x${req.url ?? "/"}`); // not new URL(path, base): a path like "//" would parse as a host and throw outside the try
     for (const [k, h] of Object.entries(routes)) {
       const [method, pat] = k.split(" "), m = new RegExp(`^${pat}$`).exec(url.pathname);
       if (method !== req.method || !m) continue;
@@ -293,7 +298,8 @@ export async function studio(o: { file: string; port?: number; onClosed?: () => 
     }
     json(res, 404, { error: "not found" });
   });
-  await new Promise<void>((ok) => server.listen(port, "127.0.0.1", ok));
+  const listen = (p: number) => new Promise<void>((ok, bad) => { server.once("error", bad); server.listen(p, "127.0.0.1", () => { server.off("error", bad); ok(); }); });
+  await listen(port).catch((e) => { if (e.code !== "EADDRINUSE" || !port) throw e; return listen(0); }); // another song's studio has the port: take a free one
   port = (server.address() as any).port;
   host.studioUrl = `http://127.0.0.1:${port}/`;
   publish();

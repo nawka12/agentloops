@@ -1,8 +1,8 @@
 // Playlist, Channel Rack, Piano Roll, Mixer, Tracer and Monitor, with FL's mouse grammar:
 // left-click draws or places, right-click deletes, drag moves, the right edge resizes, Shift+drag box-selects, the wheel turns knobs. One drag = one patch = one undo step.
 import { wdiff } from "./diff.ts";
-import { BAR, STEP, S, chColor, playing, chName, curPattern, fl, html, noteKey, paint, patLen, patch, pos, posStr, ptr, relTick, toggleWin, waitFor, waiting } from "./main.ts";
-import { EFFORT, SEND_MODES, addBus, addPreset, busMenu, busOf, cat, cloneChannel, deleteChannel, dragData, dropOk, insertProc, makeUnique, menu, moveSlot, newPattern, openChannel, openLoop, openPicker, removeSlot, renameChannel, toggleSend } from "./make.ts";
+import { BAR, STEP, S, chColor, playing, chName, seek, curPattern, fl, html, noteKey, paint, patLen, pitchName, patch, pos, posStr, ptr, relTick, toggleWin, waitFor, waiting } from "./main.ts";
+import { SEND_MODES, addBus, addPreset, busMenu, busOf, cat, cloneChannel, deleteChannel, dragData, dropOk, insertProc, makeUnique, menu, moveSlot, newPattern, openChannel, openLoop, openPicker, removeSlot, renameChannel, toggleSend } from "./make.ts";
 
 const loopTxt = (lp: any) => (lp ? `⟳${lp.until ? ` until ${lp.until}` : ""}${lp.max ? ` · max ${lp.max}` : ""}` : "");
 const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
@@ -64,8 +64,33 @@ function plDown(ev: PointerEvent) {
     patch([{ op: "add", path: `${base}/start`, value: posStr(s) }, { op: "add", path: `${base}/track`, value: t }], `moved clip ${c.ref} to ${posStr(s)}, track ${t + 1}`);
   });
 }
+/** the person's notes on the timeline (arrangement markers); `j` is the index in the file, bad ones are skipped */
+const markersOf = () => (Array.isArray(S.project?.arrangements?.[0]?.markers) ? S.project.arrangements[0].markers : [])
+  .map((m: any, j: number) => ({ j, t: pos(m?.at), text: String(m?.text ?? "") })).filter((m: any) => m.text && m.t != null);
+const editMarker = (m: any) => {
+  const v = prompt(`Marker at ${posStr(m.t)}: new text (empty deletes it)`, m.text);
+  if (v == null) return;
+  const text = v.trim(), at = `/arrangements/0/markers/${m.j}`;
+  patch(text ? [{ op: "add", path: `${at}/text`, value: text }] : [{ op: "remove", path: at }], text ? `edited marker at ${posStr(m.t)}` : `deleted marker at ${posStr(m.t)}`);
+};
+const delMarker = (m: any) => patch([{ op: "remove", path: `/arrangements/0/markers/${m.j}` }], `deleted marker at ${posStr(m.t)}`);
+function rulerMenu(e: MouseEvent) {
+  const a = S.project.arrangements?.[0];
+  if (!a) return;
+  const t = Math.floor((e.clientX - (e.currentTarget as HTMLElement).getBoundingClientRect().left) / ppl() / 96) * 96, at = posStr(Math.max(0, t));
+  menu(e, [{ label: `Add marker at ${at}`, hint: "A note for the music agent, shown on the timeline", act: () => {
+    const v = prompt(`Marker at ${at}: what should change here?`)?.trim();
+    if (!v) return;
+    patch([{ op: "add", path: `/arrangements/0/markers${a.markers ? "/-" : ""}`, value: a.markers ? { at, text: v } : [{ at, text: v }] }], `added marker at ${at}`);
+  } }]);
+}
+/** a click on the empty ruler: song position at the start of the bar under the cursor */
+function rulerClick(e: MouseEvent) {
+  if (!S.project.arrangements?.[0] || (e.target as HTMLElement).closest(".marker")) return;
+  seek(Math.max(0, Math.floor((e.clientX - (e.currentTarget as HTMLElement).getBoundingClientRect().left) / Z.pl)) * BAR);
+}
 export function Playlist() {
-  const a = S.project.arrangements?.[0], clips = clipsOf(), r = S.run, songRun = r.id && !r.pattern;
+  const a = S.project.arrangements?.[0], clips = clipsOf(), r = S.run, songRun = r.id && !r.pattern, marks = a ? markersOf() : [];
   const nBars = Math.max(8, ...clips.map((c: any) => Math.ceil((c.s + c.l) / BAR) + 2)), nTracks = Math.max(14, (a?.tracks?.length ?? 0), ...clips.map((c: any) => c.track + 2));
   const tracks = Array.from({ length: nTracks }, (_, i) => a?.tracks?.[i]?.name ?? `Track ${i + 1}`);
   const lines = (c: any) => { // the agent waveform: the clip's latest output lines
@@ -79,7 +104,11 @@ export function Playlist() {
     <div class="pl-scroll" onWheel=${zoom("pl", 40, 640)}>
       <div class="pl-labels">${tracks.map((t) => html`<div class="tlabel" style=${`height:${PL.track}px`}>${t}</div>`)}</div>
       <div class="pl-main" style=${`width:${nBars * Z.pl}px`}>
-        <div class="ruler" style=${`--bw:${Z.pl}px`}>${Array.from({ length: nBars }, (_, i) => html`<span>${i + 1}</span>`)}</div>
+        <div class="ruler pl-ruler" style=${`--bw:${Z.pl}px`} onClick=${rulerClick} onContextMenu=${rulerMenu} data-hint=${a ? "Click: play from this bar. Right-click: add a marker." : undefined}>${Array.from({ length: nBars }, (_, i) => html`<span>${i + 1}</span>`)}
+          ${a ? html`<i class="songpos" style=${`left:${S.from * ppl()}px`} data-hint=${`Song position: Play starts here (bar ${Math.floor(S.from / BAR) + 1}). Click the ruler to move it.`}></i>` : null}
+          ${marks.map((m: any) => html`<button class="marker" style=${`left:${m.t * ppl()}px`} onClick=${() => editMarker(m)}
+            onContextMenu=${(e: MouseEvent) => menu(e, [{ label: "Edit…", act: () => editMarker(m) }, "-", { label: "Delete marker", danger: true, act: () => delMarker(m) }])}
+            data-hint=${`Marker at ${posStr(m.t)}: ${m.text}. Click to edit, right-click to delete.`}>${m.text}</button>`)}</div>
         <div class=${`pl-grid nocm${fl("arr")}`} style=${`--bw:${Z.pl}px;--th:${PL.track}px;--plppt:${ppl()};height:${nTracks * PL.track}px`} onPointerDown=${plDown}
           data-hint="Click an empty spot to place the selected pattern. Drag a clip to move it, its right edge to resize, right-click to delete, right-click its title for more. Ctrl+scroll zooms.">
           ${clips.map((c: any) => {
@@ -93,20 +122,63 @@ export function Playlist() {
                 { label: "Delete clip", danger: true, act: () => patch([{ op: "remove", path: `/arrangements/0/clips/${c.j}` }], `deleted clip ${c.ref} at ${posStr(c.s)}`) }])}>${c.p?.name ?? c.ref}<span class="loop">${loopTxt(lp)}</span></header>
               <div class="wave">${lines(c).map((x: any) => html`<span style=${`--c:${chColor(x.ch)}`}>${x.t}</span>`)}</div></div>`;
           })}
+          ${S.from ? html`<i class="mk-line pos-line" style=${`left:${S.from * ppl()}px`} aria-hidden="true"></i>` : null}
+          ${marks.map((m: any) => html`<i class="mk-line" style=${`left:${m.t * ppl()}px`} aria-hidden="true"></i>`)}
           ${songRun ? html`<div class="ph song" aria-hidden="true"><span class="ph-tag"></span></div>` : null}
         </div>
       </div>
     </div></section>`;
 }
 
-// ---- Channel Rack: mute LED, effort knob, name, steps grouped by beat, mixer target ----
+// ---- Channel Rack: mute LED, pan and volume knobs, name, steps grouped by beat, mixer target ----
 let sp: any = null; // step paint in progress: {ch, val, arr}
-const knob: Record<string, string> = {}, target: Record<string, string> = {};
+const target: Record<string, string> = {};
 export const selChannel = () => {
   const pat = curPattern(), chs: any[] = S.project?.channels ?? [];
   if (chs.some((c) => c.id === S.channel)) return S.channel;
   return chs.find((c) => pat?.notes?.[c.id] || pat?.steps?.[c.id])?.id ?? chs[0]?.id;
 };
+// ---- FL's knobs and faders: a channel's volume (`gain`) and its `mix` pan, reverb and delay. Wheel, vertical drag or arrow keys; one gesture = one patch ----
+const FIELD: Record<string, { name: string; lo: number; hi: number; def?: number; text: (v?: number) => string }> = {
+  gain: { name: "Volume", lo: 0, hi: 1, def: 1, text: (v = 1) => `${Math.round(v * 100)}%` },
+  pan: { name: "Pan", lo: -1, hi: 1, def: 0, text: (v = 0) => (v ? `${Math.round(Math.abs(v) * 100)}% ${v < 0 ? "left" : "right"}` : "centre") },
+  reverb: { name: "Reverb", lo: 0, hi: 1, text: (v) => (v == null ? "auto" : `${Math.round(v * 100)}%`) }, // unset: the sound's own reverb
+  delay: { name: "Delay", lo: 0, hi: 1, def: 0, text: (v = 0) => `${Math.round(v * 100)}%` },
+};
+const draft: Record<string, number> = {}; // the value while a gesture settles, shared by every control of the same field
+const val = (c: any, k: string) => (k === "gain" ? c.gain : c.mix?.[k]);
+/** ops that set channel field k to v, or remove it (and a `mix` it leaves empty) when v is undefined */
+function fieldOps(ci: number, c: any, k: string, v?: number) {
+  const base = `/channels/${ci}`;
+  if (k === "gain") return v === undefined ? (c.gain == null ? [] : [{ op: "remove", path: `${base}/gain` }]) : [{ op: "add", path: `${base}/gain`, value: v }];
+  if (v === undefined) return c.mix?.[k] == null ? [] : [{ op: "remove", path: Object.keys(c.mix).length === 1 ? `${base}/mix` : `${base}/mix/${k}` }];
+  return [{ op: "add", path: c.mix ? `${base}/mix/${k}` : `${base}/mix`, value: c.mix ? v : { [k]: v } }];
+}
+/** the value, text and handlers of one control; `px` is the drag length for the whole range */
+function dial(c: any, k: string, px = 120) {
+  const f = FIELD[k], key = `${c.id}:${k}`, v = draft[key] ?? val(c, k), eff = v ?? f.def, txt = f.text(eff);
+  const done = (n?: number) => {
+    const chs: any[] = S.project.channels, ci = chs.findIndex((x) => x.id === c.id), w = n === f.def ? undefined : n;
+    patch(ci >= 0 && w !== val(chs[ci], k) ? fieldOps(ci, chs[ci], k, w) : [], `${f.name.toLowerCase()} ${f.text(n)} on ${c.id}`).then(() => { delete draft[key]; paint(); });
+  };
+  const set = (n: number) => { draft[key] = Math.round(clamp(n, f.lo, f.hi) * 100) / 100; paint(); };
+  const bump = (d: number) => { set((draft[key] ?? eff ?? f.lo) + d); later(`d:${key}`, () => done(draft[key])); };
+  return { frac: ((eff ?? f.lo) - f.lo) / (f.hi - f.lo), txt, props: {
+    tabindex: 0, role: "slider", "aria-label": `${c.name ?? c.id} ${f.name.toLowerCase()}`, "aria-valuemin": f.lo, "aria-valuemax": f.hi, "aria-valuenow": eff ?? f.lo, "aria-valuetext": txt,
+    "data-hint": `${f.name} ${txt}. Drag or scroll to change, double-click to reset.`,
+    onWheel: (e: WheelEvent) => { e.preventDefault(); bump(e.deltaY < 0 ? 0.05 : -0.05); },
+    onKeyDown: (e: KeyboardEvent) => { const d = ({ ArrowUp: 0.05, ArrowRight: 0.05, ArrowDown: -0.05, ArrowLeft: -0.05 } as any)[e.key]; if (d) { e.preventDefault(); bump(d); } },
+    onDblClick: () => { clearTimeout(timers[`d:${key}`]); done(undefined); },
+    onPointerDown: (e: PointerEvent) => {
+      if (e.button !== 0) return;
+      e.preventDefault(); (e.currentTarget as HTMLElement).focus();
+      const y0 = e.clientY, v0 = eff ?? f.lo; let moved = false;
+      on((m) => { moved = true; set(v0 + ((y0 - m.clientY) / px) * (f.hi - f.lo)); }, () => moved && done(draft[key]));
+    },
+  } };
+}
+const Knob = (c: any, k: string) => { const d = dial(c, k); return html`<span class="knob" ...${d.props} style=${`--a:${-135 + d.frac * 270}deg`}><i></i></span>`; };
+const Fader = (c: any) => { const d = dial(c, "gain", 100); return html`<div class="fader" ...${d.props} style=${`--v:${d.frac}`}><i></i></div>`; };
 const stepsOf = (pat: any, ch: string) => Array.from({ length: pat.lengthSteps ?? 16 }, (_, j) => (pat.steps?.[ch]?.[j] ? 1 : 0));
 function commitSteps(pat: any, ch: string, arr: number[], summary: string) {
   const pi = S.project.patterns.indexOf(pat);
@@ -137,8 +209,7 @@ export function Rack() {
   const rows = chs.map((c, ci) => {
     const steps = sp?.ch === c.id ? sp.arr : stepsOf(pat, c.id), starts = new Set((pat.notes?.[c.id] ?? []).map((x: any) => Math.floor((pos(x.start) % (n * STEP)) / STEP)));
     const hits = new Map<number, any>(); for (const v of voices) if (v.channel === c.id) hits.set(Math.floor(v.rel / STEP), v);
-    const audible = !c.mute && (!solo || c.solo), isLlm = c.generator?.plugin === "llm.agent", eff = knob[c.id] ?? c.generator?.params?.effort, out = target[c.id] ?? c.output ?? "master";
-    const ei = EFFORT.indexOf(eff), bi = buses.indexOf(out);
+    const audible = !c.mute && (!solo || c.solo), out = target[c.id] ?? c.output ?? "master", bi = buses.indexOf(out);
     const cells = steps.map((on: number, i: number) => {
       const v = hits.get(i);
       return html`<button class=${`step${on ? " on" : ""}${starts.has(i) ? " starts" : ""}${v && (v.status === "running" || v.status === "waiting") ? " live" : ""}`} aria-pressed=${!!on} aria-label=${`${c.name ?? c.id} step ${i + 1}`}
@@ -150,16 +221,13 @@ export function Rack() {
       <button class=${`led${audible ? " lit" : ""}${c.solo ? " solo" : ""}`} aria-pressed=${!c.mute} aria-label=${`${c.name ?? c.id}: ${c.mute ? "muted" : "on"}${c.solo ? ", solo" : ""}`}
         onClick=${(e: MouseEvent) => toggleFlag(ci, c, e.ctrlKey || e.metaKey ? "solo" : "mute", true)}
         data-hint=${`${c.mute ? "Muted" : "On"}${c.solo ? " · solo" : ""}. Click to ${c.mute ? "unmute" : "mute"}, Ctrl+click to ${c.solo ? "unsolo" : "solo"} (only soloed channels play).`}></button>
-      ${isLlm ? html`<span class="knob" tabindex="0" role="slider" aria-label=${`${c.name ?? c.id} effort`} aria-valuetext=${eff ?? "default"} style=${`--a:${ei < 0 ? 0 : -135 + ei * 67.5}deg`}
-          onWheel=${(e: WheelEvent) => { e.preventDefault(); const v = EFFORT[clamp((ei < 0 ? 1 : ei) + (e.deltaY < 0 ? 1 : -1), 0, EFFORT.length - 1)]; knob[c.id] = v; paint();
-            later(`k:${c.id}`, () => { delete knob[c.id]; patch([{ op: "add", path: `/channels/${ci}/generator/params${c.generator.params ? "/effort" : ""}`, value: c.generator.params ? v : { effort: v } }], `effort ${v} on ${c.id}`); }); }}
-          data-hint=${`Effort: ${eff ?? "default"}. Scroll to change (low … max).`}><i></i></span>` : html`<span class="knob none" aria-hidden="true"></span>`}
+      ${Knob(c, "pan")}${Knob(c, "gain")}
       <button class="name" aria-current=${c.id === sel} onClick=${() => { S.channel = c.id; toggleWin("piano", true); }} onDblClick=${() => openChannel(c.id)}
         onContextMenu=${(e: MouseEvent) => menu(e, [
           { label: "Open channel window", act: () => openChannel(c.id) }, { label: "Rename…", act: () => renameChannel(c.id) }, { label: "Clone", act: () => cloneChannel(c.id) }, "-",
           { label: "Mute", on: !!c.mute, act: () => toggleFlag(ci, c, "mute") }, { label: "Solo", on: !!c.solo, hint: "Only soloed channels play", act: () => toggleFlag(ci, c, "solo", true) }, "-",
           { label: "Delete…", danger: true, act: () => deleteChannel(c.id) }])}
-        data-hint=${`${c.name ?? c.id}: ${c.generator?.plugin} · context ${c.context ?? "fresh"} · listens to ${(c.inputs ?? []).map((i: any) => i.bus).join(", ") || "nothing"}. Click to open it in the piano roll, double-click for its channel window, right-click for more.`}>${c.name ?? c.id}</button>
+        data-hint=${`${c.name ?? c.id}: ${c.generator?.plugin ?? "instrument"} · context ${c.context ?? "fresh"} · listens to ${(c.inputs ?? []).map((i: any) => i.bus).join(", ") || "nothing"}. Click to open it in the piano roll, double-click for its channel window, right-click for more.`}>${c.name ?? c.id}</button>
       <div class="steps nocm">${groups(cells)}</div>
       <span class="target" tabindex="0" role="spinbutton" aria-label=${`${c.name ?? c.id} output bus`} aria-valuetext=${out}
         onWheel=${(e: WheelEvent) => { e.preventDefault(); const v = buses[clamp(bi + (e.deltaY < 0 ? -1 : 1), 0, buses.length - 1)]; target[c.id] = v; paint();
@@ -167,7 +235,7 @@ export function Rack() {
         data-hint=${`Output: mixer bus ${out}. Scroll to route it to another bus.`}>${out === "master" ? "M" : bi + 1}</span></div>`;
   });
   return html`<div class=${`rack${fl(`pat:${pat.id}`)}`} onDragOver=${dropOk("preset")} onDrop=${(e: DragEvent) => { const id = dragData(e, "preset"), pr = cat.presets.find((x: any) => x.id === id); if (pr) { e.preventDefault(); addPreset(pr); } }}>
-    <div class="ch-row leds-row" aria-hidden="true"><span></span><span><span class="ph-tag"></span></span><span class="loop">${loopTxt(pat.loop)}</span><div class="steps leds">${groups(Array.from({ length: n }, () => html`<i></i>`))}</div><span></span></div>
+    <div class="ch-row leds-row" aria-hidden="true"><span></span><span></span><span><span class="ph-tag"></span></span><span class="loop">${loopTxt(pat.loop)}</span><div class="steps leds">${groups(Array.from({ length: n }, () => html`<i></i>`))}</div><span></span></div>
     ${rows}
     <div class="rack-add"><button class="addch" onClick=${(e: MouseEvent) => openPicker("gen", e)} aria-label="Add a channel" data-hint="Add a channel: pick a generator (F8). Or drag an instrument here from the Browser (Alt+F8).">+</button>
       ${chs.length ? null : html`<span class="muted">Add a channel to start.</span>`}</div></div>`;
@@ -199,7 +267,16 @@ function pianoNotes(pat: any, ch: any) {
   const len = patLen(pat);
   const ns = (pat.notes?.[ch.id] ?? []).map((n: any, j: number) => ({ n, j, s: pos(n.start) % len, len: n.len ?? STEP, key: n.key ?? 60 }));
   (pat.steps?.[ch.id] ?? []).forEach((v: number, i: number) => v && ns.push({ n: { key: 60 }, j: -1, step: i, s: i * STEP, len: STEP, key: 60 }));
-  return ns.map((x: any) => ({ ...x, instr: (ch.keymap ?? []).find((k: any) => k.key === x.key) }));
+  return ns.map((x: any) => ({ ...x, instr: ch.keymap?.length ? ch.keymap.find((k: any) => k.key === x.key) : { key: x.key, name: pitchName(x.key) } }));
+}
+/** The roll's rows, highest on top: the keymap, or for an instrument channel (no keymap) every key from 5 below its lowest note to 5 above its highest, two octaves at least (48-72 when empty) */
+function pianoRows(ch: any, notes: any[]) {
+  if (ch.keymap?.length) return [...ch.keymap].sort((a: any, b: any) => b.key - a.key);
+  const ks = notes.map((x) => x.key).filter(Number.isInteger);
+  let lo = ks.length ? Math.min(...ks) - 5 : 48, hi = ks.length ? Math.max(...ks) + 5 : 72;
+  const extra = Math.max(0, 24 - (hi - lo));
+  lo = Math.max(0, Math.min(103, lo - (extra >> 1))); hi = Math.min(127, Math.max(lo + 24, hi + extra - (extra >> 1))); // clamped to 0-127, still two octaves
+  return Array.from({ length: hi - lo + 1 }, (_, i) => ({ key: hi - i, name: pitchName(hi - i) }));
 }
 const notesPath = (pat: any, ch: string) => `/patterns/${S.project.patterns.indexOf(pat)}/notes/${ptr(ch)}`;
 function prDown(ev: PointerEvent, pat: any, ch: any, rows: any[], notes: any[]) {
@@ -269,12 +346,18 @@ document.addEventListener("keydown", (ev) => {
 export function Piano() {
   const pat = curPattern(), ch = (S.project.channels ?? []).find((c: any) => c.id === selChannel());
   if (!pat || !ch) return html`<p class="empty-note">Pick a channel in the rack.</p>`;
-  const n = pat.lengthSteps ?? 16, rows = [...(ch.keymap ?? [])].sort((a: any, b: any) => b.key - a.key), notes = pianoNotes(pat, ch), color = ch.color ?? "#9aa5ae";
+  const n = pat.lengthSteps ?? 16, notes = pianoNotes(pat, ch), rows = pianoRows(ch, notes), color = ch.color ?? "#9aa5ae";
   const voices = liveVoices(pat.id).filter((v) => v.channel === ch.id), W = n * Z.pr;
   const pn = pop && pat.notes?.[ch.id]?.[pop.j];
   return html`<div class=${`pr${fl(`ch:${ch.id}`)}`} style=${`--c:${color};--col:${Z.pr}px;--row:${PR.row}px`}>
-    <div class="pr-scroll" onWheel=${zoom("pr", 12, 96)}>
-      <div class="pr-keys">${rows.map((k: any) => html`<div class="pkey" data-hint=${`Instruction ${k.name}: ${k.template ?? "{{note.text}}"}`}><b>${k.name ?? `key ${k.key}`}</b><small>${k.key}</small></div>`)}
+    <div class="pr-scroll" onWheel=${zoom("pr", 12, 96)} ref=${(el: HTMLElement | null) => { // open a channel's roll centred on its notes, once per channel and pattern
+      const at = `${pat.id}|${ch.id}`, ks = notes.map((x: any) => x.key);
+      if (!el || el.dataset.at === at) return;
+      el.dataset.at = at;
+      const mid = ks.length ? (Math.min(...ks) + Math.max(...ks)) / 2 : 60, i = Math.max(0, rows.findIndex((r: any) => r.key <= mid));
+      el.scrollTop = Math.max(0, 18 + i * PR.row - el.clientHeight / 2);
+    }}>
+      <div class="pr-keys">${rows.map((k: any) => html`<div class=${ch.keymap?.length ? "pkey" : `pkey ${[1, 3, 6, 8, 10].includes(k.key % 12) ? "blk" : "wht"}`} data-hint=${ch.keymap?.length ? `Instruction ${k.name}: ${k.template ?? "{{note.text}}"}` : `Key ${k.key}`}><b>${k.name ?? `key ${k.key}`}</b><small>${k.key}</small></div>`)}
         <div class="vlabel" style=${`height:${VH}px`} data-hint="Effort lane: each bar is a note's velocity, its effort from 0 to 1">Effort</div></div>
       <div class="pr-main" style=${`width:${W}px`}>
         <div class="ruler" style=${`--bw:${Z.pr * 4}px`}>${Array.from({ length: Math.ceil(n / 4) }, (_, i) => html`<span>${posStr(i * 4 * STEP)}</span>`)}</div>
@@ -323,12 +406,35 @@ function slotDrop(e: DragEvent, bus: string, j: number) {
   else if (sl && sl.bus === bus && sl.j !== j) { e.preventDefault(); moveSlot(bus, sl.j, j); }
 }
 const slotOver = (e: DragEvent) => { dropOk("proc")(e); dropOk("slot")(e); };
+const MASTERS = ["limiter", "compressor", "none"];
+const Strip = (c: any, ci: number, sel: string) => html`<div class=${`strip ch${c.mute || (S.project.channels.some((o: any) => o.solo) && !c.solo) ? " quiet" : ""}${fl(`ch:${c.id}`)}`} style=${`--c:${c.color ?? "#9aa5ae"}`} role="group" aria-label=${`Channel ${c.name ?? c.id}`}>
+  <h3><button class="name" aria-current=${c.id === sel} onClick=${() => { S.channel = c.id; toggleWin("piano", true); }} data-hint=${`${c.name ?? c.id}: click to open it in the piano roll`}>${c.name ?? c.id}</button></h3>
+  ${Fader(c)}<div class="val">${dial(c, "gain").txt}</div>
+  ${["pan", "reverb", "delay"].map((k) => html`<div class="mk"><span>${FIELD[k].name}</span>${Knob(c, k)}<span class="val">${dial(c, k).txt}</span></div>`)}
+  <div class="ms"><button class=${c.mute ? "on" : ""} aria-pressed=${!!c.mute} onClick=${() => toggleFlag(ci, c, "mute")} data-hint=${`${c.mute ? "Muted" : "On"}. Click to ${c.mute ? "unmute" : "mute"}.`}>Mute</button>
+    <button class=${c.solo ? "on solo" : "solo"} aria-pressed=${!!c.solo} onClick=${() => toggleFlag(ci, c, "solo", true)} data-hint=${`${c.solo ? "Solo" : "Not solo"}. Only soloed channels play.`}>Solo</button></div></div>`;
+/** the Channels tab: what you hear, a strip per channel, then the song's master stage */
+function Channels() {
+  const chs: any[] = S.project.channels ?? [], sel = selChannel(), master = S.project.mix?.master ?? "limiter";
+  return html`<div class="strips">${chs.map((c, ci) => Strip(c, ci, sel))}
+    <div class="strip master ch" role="group" aria-label="Master stage"><h3><i>M</i><span class="bn">Master</span></h3>
+      <label class="mk"><span>Stage</span><select value=${master} aria-label="Master stage" data-hint="Master stage: limiter catches peaks, compressor evens out sections, none leaves the mix as it is"
+        onChange=${(e: any) => patch(S.project.mix ? [{ op: "add", path: "/mix/master", value: e.target.value }] : [{ op: "add", path: "/mix", value: { master: e.target.value } }], `master stage ${e.target.value}`)}>
+        ${MASTERS.map((x) => html`<option value=${x}>${x}</option>`)}</select></label></div></div>`;
+}
 export function Mixer() {
+  const tab = S.mixTab, set = (t: string) => { S.mixTab = t; paint(); };
+  return html`<div class="mx">
+    <div class="mon-bar" role="tablist">
+      <button role="tab" aria-selected=${tab === "channels"} onClick=${() => set("channels")} data-hint="Channels: each channel's volume, pan, reverb, delay, mute and solo, and the master stage">Channels</button>
+      <button role="tab" aria-selected=${tab === "buses"} onClick=${() => set("buses")} data-hint="Agent buses: where the agents' frames flow, with their processors and sends">Agent buses</button></div>
+    ${tab === "buses" ? Buses() : Channels()}</div>`;
+}
+function Buses() {
   const buses = [...(S.project.mixer?.buses ?? []), { id: "master", name: "Master", ...(S.project.mixer?.master ?? {}) }];
   const m = S.run.buses, selId = S.monitorBus, selB = buses.find((b: any) => b.id === selId), routing = selB && selB.id !== "master";
   const selSends: any[] = routing ? selB.sends ?? [{ to: "master", mode: "all" }] : [];
-  return html`<div class="mx">
-    <div class="mx-bar">
+  return html`<div class="mx-bar">
       <button onClick=${addBus} data-hint="Add a mixer bus. Right-click its name to rename it.">+ Bus</button>
       <span class="lbl">send mode</span><button class="mode" onClick=${() => { S.sendMode = SEND_MODES[(SEND_MODES.indexOf(S.sendMode) + 1) % SEND_MODES.length]; paint(); }}
         data-hint="The mode of new sends: final (only voices' answers), all (every frame), sidechain (control only: a gate there reads it as side.last). Click to cycle.">${S.sendMode}</button>
@@ -357,7 +463,7 @@ export function Mixer() {
         ${b.id === "master" ? (b.targets ?? []).map((t: any) => html`<div class="send muted">⇥ ${t.type}</div>`) : null}</div>
       ${routing && !isSel ? html`<button class=${`sendtog${inc ? " on" : ""}`} aria-pressed=${!!inc} onClick=${(e: Event) => { e.stopPropagation(); toggleSend(selId, b.id); }}
           data-hint=${inc ? `${busName(selId)} sends ${inc.mode} here. Click to remove the send.` : `Send ${busName(selId)} to ${busName(b.id)} (${S.sendMode})`}>${inc ? `▲ ${MODE[inc.mode] ?? inc.mode}` : "▲"}</button>` : html`<span class="sendtog none"></span>`}</div>`;
-  })}</div></div>`;
+  })}</div>`;
 }
 
 // ---- Tracer: voice Gantt by wall time + frame list ----

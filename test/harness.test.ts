@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { render } from "../src/engine.ts";
-import { MANUAL, validate } from "../src/project.ts";
+import { REFS, validate } from "../src/project.ts";
 import { studio as startStudio } from "../src/studio.ts";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
@@ -42,7 +42,7 @@ const chordProject = (texts: string[], extra: { keymap?: any[]; params?: any; bu
 });
 
 // P1 from the manual: the Writer becomes a harness channel (the manual's variant block), the Critic stays script and approves on pass 1.
-const blocks = [...MANUAL.matchAll(/```json\n([\s\S]*?)\n```/g)].map((m) => JSON.parse(m[1]));
+const blocks = [...REFS["pipelines.md"].matchAll(/```json\n([\s\S]*?)\n```/g)].map((m) => JSON.parse(m[1]));
 const p1 = () => {
   const p = structuredClone(blocks[0]);
   p.channels[0].generator = blocks[1];

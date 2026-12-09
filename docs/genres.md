@@ -1,0 +1,245 @@
+# AgentLoops genre menus
+
+Menus, not checklists: pick 4–6 sounds and two or three of the ideas for each song, and follow the manual's arrangement discipline (6–8 parts at most, the singer's register left to the singer).
+
+Sections: Pop and mainstream · Electronic · Japanese pop and rock · Band and groove · Acoustic and world · Cinematic
+
+## Pop and mainstream
+
+- **Pop / dance-pop** (100–128 BPM; `supersaw`, `pad`, `piano`, `ebass` or `sub`, `pluck`, `chop`, `drums` or `edm` kit, `noise`):
+  - Progressions (in C): I–V–vi–IV (C → G → Am → F); vi–IV–I–V (Am → F → C → G); I–vi–IV–V (C → Am → F → G); IV–I–V–vi (F → C → G → Am).
+  - Verse: kick (36) on steps 1 and 9, snare (38) on 5 and 13, a `pluck` or `piano` 8th pattern, bass on the roots (keys 28–43).
+  - Pre-chorus lift: the bass climbs a step each bar, the kick drops out and only hats stay, then a snare roll (8ths → 16ths) under a `noise` riser.
+  - Drop-out: the bar before the chorus holds one `noise` tail and a beat of silence.
+  - Chorus: kick on every beat (steps 1, 5, 9, 13), or a backbeat with snare and clap (39) together on 5 and 13; 8th hats (42), open hat (46) on the offbeats. `supersaw` and `pad` chords with `mix.duck` 0.6 pump under the kick.
+  - Post-chorus hook: 2 bars of `chop` ("oh", "yeah") in 8ths and 16ths, or a `pluck` riff in keys 72–91, where the singer rests.
+- **K-pop** (110–140 BPM, one tempo for the whole song; `808`, `supersaw`, `chop`, `pluck`, `piano`, `strings`, `shout`, `edm` kit, `noise`):
+  - Progressions (in C): vi–IV–I–V (Am → F → C → G); the royal road IV–V–iii–vi (Fmaj7 → G → Em7 → Am) in the pre-chorus; I–V–vi–IV (C → G → Am → F) for the chorus; a dark i–VI–III–VII (Am → F → C → G) verse. The last chorus goes up a whole step.
+  - The genre switches by section, so change the drum pattern, not the tempo. Verse as trap, written half-time: snare (38) and clap (39) on step 9, hats (42) in 16ths with a roll in 32nds (12 ticks) into the pre-chorus, `808` roots in keys 31–43.
+  - Chorus as house: kick (36) on every beat, clap on 5 and 13, open hat (46) on the offbeats, `supersaw` chords (`mix.duck` 0.6) and a `chop` hook.
+  - Rap slot: 4–8 bars of kick, `808` and hats with one sparse `pluck` motif, and nothing in keys 55–72.
+  - Dance break: no chords, `shout` ("hey", "ha") on steps 1, 5, 9, 13, a syncopated kick and the `chop` hook; end it with a bar of silence.
+  - Bridge in half-time: `piano` and `strings` alone, then a build into the last chorus.
+- **Pop-rock / alternative / pop-punk** (90–200 BPM; `distguitar`, `crunch`, `clean`, `eguitar`, `ebass`, `rock` kit, `piano`):
+  - Progressions (in C): I–V–vi–IV (C → G → Am → F); vi–IV–I–V (Am → F → C → G); I–IV–V (C → F → G); I–bVII–IV (C → Bb → F) for alt-rock. Four-chord loops, no royal road and no key change: that is J-rock's.
+  - Pop-punk (160–200 BPM): 8th power chords on `distguitar`, palm-muted in the verse (`vel` 0.3), open in the chorus. Fast backbeat: kick (36) on 1 and 9 and one of 7 or 11, snare (38) on 5 and 13, 8th hats (42). Skate beat for a verse: kick on 1, 5, 9, 13 and snare on 3, 7, 11, 15. Crash (49) on step 1 of each section.
+  - Alt-rock dynamics: a quiet verse (a `clean` arpeggio, `vel` 0.5, sparse `ebass` roots, kick, side stick (37) and hat only), then a loud chorus (`crunch` or `distguitar` open chords, crash, open hat). The gap is the genre.
+  - Indie riffs: a single-note `clean` or `crunch` line in keys 55–76, 8ths, with scoops `bend` [[0,-2],[24,0]].
+  - `ebass` 8ths on the roots, keys 28–52.
+- **Hip-hop / boom bap** (85–95 BPM; `drums` or `rock` kit, `piano`, `epiano`, `strings`, `vibes`, `upright`, `finger`, `sub`, `chop`):
+  - Progressions (in C), as a 2- or 4-bar loop: ii7–V7 (Dm7 → G7); i7–bVII (Am7 → G); Imaj7–vi7 (Cmaj7 → Am7); Imaj7–vi7–ii7–V7 (Cmaj7 → Am7 → Dm7 → G7).
+  - Drums: kick (36) on step 1, one of 4 or 7, and 11; snare (38) on 5 and 13 at `vel` 0.8; closed hat (42) 8ths at `vel` 0.4 and 0.3. Swing the 16ths: each off-16th 6–8 ticks late.
+  - A loop that sounds sampled: `piano` or `epiano` chords in keys 55–72 at `vel` 0.3–0.4, `mix.eq` highpass 200 and lowpass 4500; a `strings` or `vibes` stab on the same offbeat every bar. Repeat it unchanged for 8–16 bars.
+  - Bass: `upright` or `finger` roots (keys 28–43), long; or `sub` for a heavier beat.
+  - Leave the mid range (keys 55–72) to the rapper: one soft part there at most.
+  - Scratch accents: a short `chop` ("ah") with `bend` [[0,0],[12,-5]], in 16ths at phrase ends. Cut the beat for the last word of the hook.
+- **Country / pop-country** (80–130 BPM; `guitar`, `eguitar` or `clean`, `violin`, `upright` or `ebass`, `drums` or `brushes`, `piano`, `organ`):
+  - Progressions (in C): I–IV–V–I (C → F → G → C); I–V–vi–IV (C → G → Am → F); I–IV–I–V (C → F → C → G); I–vi–IV–V (C → Am → F → G). The last chorus goes up a whole step.
+  - Boom-chuck: a `guitar` bass note (the root on step 1, the 5th on step 9, keys 40–52) and a strummed chord on steps 5 and 13 (`len` 36, notes 1–2 ticks apart).
+  - Drums: for a train beat, snare (38) on every 8th at `vel` 0.3 with accents on 5 and 13 (`vel` 0.6) and kick on 1 and 9; or `brushes`, with the slap (38) on 2 and 4. Pop-country uses a backbeat: kick on 1 and 9, snare and clap (39) on 5 and 13, 8th hats.
+  - Bass: `upright` root–5th quarters (keys 28–48), or `ebass` 8ths on the roots.
+  - Twang lead on `eguitar` or `clean` in keys 60–84: double-stop 3rds, a pedal-steel bend `bend` [[48,0],[96,2]] on a held note, and slides [[0,-1],[24,0]].
+  - `violin` fiddle runs in 8ths (keys 67–91) between sung lines; stop-time (everyone stops on beat 1, then the voice alone) before the last chorus.
+- **Reggaeton / Latin pop** (88–100 BPM; `808` or `sub`, `edm` or `drums` kit, `guitar`, `pluck`, `piano`, `chop`, `shout`):
+  - Progressions (in A minor): i–VI–III–VII (Am → F → C → G); i–VII–VI–VII (Am → G → F → G); i–iv–VII–III (Am → Dm → G → C). For Latin pop in major, I–V–vi–IV (C → G → Am → F).
+  - Dembow: kick (36) on every beat (steps 1, 5, 9, 13); snare (38) or the rim (37) on steps 4 and 7, and again on 12 and 15, the 3-3-2 positions after each kick; hats (42) on 8ths.
+  - `808` follows the 3-3-2: root on step 1 (`len` 72), step 4 (`len` 72), step 7 (`len` 48), then the same on 9, 12, 15. Keys 31–43.
+  - Hook: a `guitar` arpeggio or a `pluck` line in keys 67–91, `chop` ("ay", "oh") on the offbeats, `piano` stabs on steps 4 and 7.
+  - Fill: a snare roll in 32nds on the last beat before a new section. Drop everything but the kick for one bar before the chorus; add `shout` ("hey") on it.
+- **Afrobeats / amapiano** (Afrobeats 100–115 BPM, amapiano 110–115; `guitar`, `clean`, `808` or `sub`, `finger`, `piano`, `whistle`, `edm` kit, `pad`):
+  - Progressions (in C): vi–IV–I–V (Am → F → C → G); I–V–vi–IV (C → G → Am → F); ii7–V7–Imaj7 for amapiano (Dm9 → G13 → Cmaj9); i–VII–VI (Am → G → F).
+  - Afrobeats drums: kick (36) syncopated, on 1, 4, 11 (not four-on-the-floor); clap (39) and rim (37) on 5 and 13 with a rim on 8; shaker (70) on every 16th, `vel` 0.5 on the beats and 0.25 between.
+  - `guitar` highlife line: plucked 16ths (`len` 24) in thirds, keys 55–76, in a 3-3-2 pattern (steps 1, 4, 7, 9, 12, 15). `finger` bass: bouncing roots and 5ths in 8ths, keys 28–43.
+  - Amapiano: the log drum is `808` or `sub`, short notes (`len` 24–36) on the 3-3-2 steps (1, 4, 7, 9, 12, 15) with `bend` [[0,0],[24,-3]], keys 31–48. Kick soft (`vel` 0.5) on every beat, open hat (46) on the offbeats, shaker 16ths.
+  - Sparse `piano` jazz chords (7ths and 9ths), a few per bar, `vel` 0.35–0.5, over a quiet `pad`; a `whistle` riff or a `chop` hook. Let the log drum carry the groove.
+- **Disco / nu-disco** (115–125 BPM; `finger`, `slap` or `ebass`, `drums`, `strings`, `clean`, `piano`, `trumpet`, `supersaw`):
+  - Progressions (in C): ii7–V7–Imaj7 (Dm7 → G7 → Cmaj7); i7–iv7 vamp (Am7 → Dm7); Imaj7–vi7–ii7–V7 (Cmaj7 → Am7 → Dm7 → G7); IVmaj7–V7–iii7–vi7 (Fmaj7 → G7 → Em7 → Am7).
+  - Drums: kick (36) on every beat, snare (38) and clap (39) on 5 and 13, open hat (46) on the offbeats (steps 3, 7, 11, 15), closed hat (42) 16ths at `vel` 0.3.
+  - Bass: octave jumps in 8ths, the root on the beat and the octave on the offbeat (steps 1, 3, 5, 7...), keys 28–52, with a ghost 16th (`vel` 0.3) before the next beat. `slap` makes the octaves pop.
+  - `strings`: short stabs (`len` 36) on the "and" of beats, keys 55–76, and a rising 16th run into each new section. `trumpet` hits on step 1 of a section.
+  - `clean` chicken-scratch on 16ths, accents on the offbeats and dead notes (`vel` 0.3) between. Nu-disco: `supersaw` chords with `mix.duck` 0.6, and a filtered `noise` build.
+- **Soul / Motown / gospel** (70–130 BPM; `finger`, `piano`, `organ`, `drums`, `trumpet`, `sax`, `trombone`, `choir` or `ooh`, `clean`):
+  - Progressions (in C): the Motown I–vi–IV–V (C → Am → F → G); the gospel passing line I–I7–IV–#iv° (C → C7 → F → F#dim7 → C/G → G7 → C); I–iii–IV–V (C → Em → F → G); I–IV–I–V (C → F → C → G).
+  - Motown beat: tambourine (54) on every 8th or every beat, snare (38) on 5 and 13 (or on every beat for a push), kick (36) on 1 and 9 with a pickup on 11.
+  - `finger` bass, melodic and busy: 8ths and 16ths with scale-step passing notes into each chord and ghost notes (`vel` 0.3), keys 28–48.
+  - Gospel: `organ` chords held (`vel` 0.7 for the click), `piano` fills between lines; a slow 6/8 is triplets, a chord every 96 ticks.
+  - Horn section: `trumpet`, `sax` and `trombone` stabs (`len` 36) on the "and" of 2 and 4, or a short riff that answers the vocal.
+  - Backing: `choir` or `ooh` in call and response (keys 55–72) behind the lead line.
+- **Indie / bedroom pop** (75–110 BPM; `clean`, `eguitar`, `epiano`, `synorgan`, `pad`, `drums` or `edm` kit, `finger` or `ebass`, `vibes`):
+  - Progressions (in C): Imaj7–iii7–IVmaj7–V (Cmaj7 → Em7 → Fmaj7 → G); IVmaj7–Imaj7 (Fmaj7 → Cmaj7) as a two-chord loop; vi7–IVmaj7–I–Vsus4 (Am7 → Fmaj7 → C → Gsus4); Isus2–IVsus2–vi7 (Csus2 → Fsus2 → Am7).
+  - Jangly arpeggios: `clean` (`vel` 0.5) or `eguitar` 8ths over the chord tones, keys 55–79, ringing (`len` 96–192), with `mix.delay` 0.3; or `epiano` or `synorgan` 8th chords.
+  - Drums: soft. `edm` kick (36) at `vel` 0.4 on 1 and 11, side stick (37) on 5 and 13, closed hat (42) 8ths at `vel` 0.25; nothing but a hat in the verse.
+  - `finger` or `ebass` long roots (keys 28–43); `pad` haze (keys 48–72) with `mix.reverb` 0.4.
+  - Dry lead: `mix.reverb` 0.05 on the melody (`vibes` or `guitar`) so it sits close and intimate.
+  - Lo-fi touch: `mix.eq` lowpass 7000, a slow tape drift on held notes, `bend` [[0,0],[96,-0.3]]. Drop to voice and guitar in the bridge.
+
+## Electronic
+
+- **Kawaii bass / future bass** (150–170 BPM; `supersaw`, `growl` or `sub`, `chop`, `pluck`, `bell`, `chip`, `pizz`, `drums`):
+  - Progressions (in C): the royal road IV–V–iii–vi (Fmaj9 → G6 → Em7 → Am9); vi–IV–I–V (Am7 → Fmaj7 → C → G); IVmaj7–III7–vi7–v7–I7 (Fmaj7 → E7 → Am7 → Gm7 → C7); I–V–vi–IV with a borrowed iv (F → Fm) closing the chorus.
+  - Future-bass chord stabs in a 3-3-2 rhythm (steps 1, 4, 7, then a held 9), with the bass on the roots an octave or two below.
+  - Half-time drums: kick on 1 and on the "and" of 3, snare and clap on beat 3, hats on 8ths.
+  - `growl` in the drop with a vowel text per note ("wow", "yoi", "wah"); `sub` under the verses.
+  - `chop` in the drop or between sung lines: 8ths and 16ths of syllables ("nya", "ya", "uu") that answer the melody.
+  - A pentatonic hook in keys 72–96 that answers itself every bar, or a `pizz` ostinato for a cute verse.
+  - Builds: a snare roll from quarters to 8ths to 16ths to 32nds, a `noise` riser, then a beat of silence before the drop.
+- **House / EDM** (120–130 BPM; `edm` kit, `supersaw`, `sub`, `piano`, `pluck`, `chop`, `noise`):
+  - Progressions (in C): vi–IV–I–V (Am7 → Fmaj7 → C → G); I–V–vi–IV (C → G → Am → F); ii7–V7–Imaj7 for deep house (Dm9 → G13 → Cmaj9); i–iv–VI–V for a darker big room (Am → Dm → F → E).
+  - Drums: kick (36) on every beat (steps 1, 5, 9, 13), clap (39) on 2 and 4 (steps 5, 13), open hat (46) on every offbeat 8th (steps 3, 7, 11, 15), closed hat (42) 16ths at `vel` 0.3.
+  - Bass: `sub` on the offbeat 8ths (steps 3, 7, 11, 15, `len` 36), keys 28–43, so the kick has the beats to itself. `mix.duck` 0.7–0.9 on bass and chords is the pump.
+  - Chords: `supersaw` or (deep house) `piano` stabs, `len` 36, on steps 1, 4, 7, 11.
+  - Shape: 8 bars of kick and hats, bass at bar 9, chords at bar 17. Breakdown: no kick, chords and a `noise` riser, then a snare (38) roll of 8ths then 16ths, a beat of silence, drop.
+- **Techno / acid** (125–140 BPM; `acid`, `edm` kit, `sub`, `pluck`, `pad`, `noise`):
+  - Progressions: techno barely moves: one chord (Am) for a section; i–VII every 2 bars (Am → G); i–bII, dark (Am → Bb); i–VI–VII (Am → F → G) to lift a late section.
+  - Drums: kick (36) on every beat, offbeat open hat (46) on steps 3, 7, 11, 15, clap (39) on 2 and 4, closed hat (42) on 16ths with `vel` 0.6 on the offbeats and 0.3 between.
+  - `acid` line: 16 steps of `len` 24 in keys 33–48 (root, octave, minor 3rd and 7th), a bar of 8–12 notes with rests, repeated. `vel` does nothing on `acid`, so accent with octave jumps, rests and a few longer notes (`len` 48).
+  - A slide: a `len` 48 note with `bend` [[24,0],[48,3]], then the next note at that pitch. `mix.delay` 0.2 on the `acid`.
+  - Shape: change one thing every 8 bars. Break: no kick for 4–8 bars under a `noise` riser.
+- **Trance** (136–142 BPM; `supersaw`, `pluck`, `pad`, `sub`, `bell`, `edm` kit, `noise`):
+  - Progressions (in A minor): i–VI–III–VII (Am → F → C → G); i–III–VII–VI (Am → C → G → F); i–iv–VI–V (Am → Dm → F → E); major I–V–vi–IV (C → G → Am → F).
+  - Drums: kick (36) on every beat, clap (39) on 2 and 4, offbeat open hat (46) on steps 3, 7, 11, 15.
+  - Rolling bass on `sub`, keys 28–43: the root on steps 2, 3, 4 of each beat (`len` 24) with nothing on the beat, where the kick sits. `mix.duck` 0.6 on bass and chords.
+  - Gated chords: a `supersaw` chord re-struck on 16ths (`len` 18, keys 55–72), resting on step 4 of each beat. Lead: a `supersaw` melody in keys 69–93, or a `pluck` 16th arpeggio.
+  - Shape: a long breakdown (no kick, `pad` chords, the melody alone), then a build: snare (38) 8ths → 16ths → 32nds under a `noise` riser, a beat of silence, the drop.
+- **Drum & bass** (170–176 BPM; `reese`, `sub`, `drums` or `edm` kit, `pad`, `piano`, `chop`, `noise`):
+  - Progressions (in A minor): i–VI–VII (Am → F → G); liquid i–iv (Am9 → Dm9); IVmaj9–iii7–vi9 (Fmaj9 → Em7 → Am9); neurofunk holds one root.
+  - Two-step breakbeat: kick (36) on steps 1 and 11, snare (38) on steps 5 and 13, ghost snares (`vel` 0.25) on steps 8 and 15, closed hat (42) 8ths. Liquid: the ride (51) on 8ths instead.
+  - `reese` in keys 33–45, held for a bar or two and moving on chord changes. Neurofunk: 8ths on the root with a fall at the end, `bend` [[0,0],[48,-5]]. No separate `sub`; the `reese` has the weight, and the kick ducks it (`mix.duck` 0.6).
+  - Shape: 16-bar sections. Intro: chords and drums, no bass. Drop: bass in. Break: 8 bars with no drums, then a snare roll over a `noise` riser.
+- **Dubstep / riddim** (140 BPM, half-time; `wobble`, `growl`, `sub`, `edm` kit, `chop`, `supersaw`, `noise`):
+  - Progressions (in A minor): a single i for 4 bars (Am); i–VI–III–VII (Am → F → C → G); i–bII (Am → Bb); i–iv–VI–V (Am → Dm → F → E).
+  - Half-time drums: kick (36) on step 1 (and sometimes 11), snare (38) and clap (39) on step 9 only, hats (42) on 8ths.
+  - `wobble` in keys 29–41: one note held for 1–2 bars, or a riddim bounce. The wobble runs in 8ths at the song's tempo.
+  - Riddim: root at step 1 (`len` 48), steps 4 and 6 (`len` 24), the 5th or root at step 9 (`len` 48), rests between; repeat the bar unchanged.
+  - `growl` for the second drop, a different vowel per note ("yoi", "wah", "wow") so it talks. A dive: `bend` [[0,0],[96,-12]].
+  - Shape: `chop` vocals over a `supersaw` chord in the intro; build with a snare roll to 32nds under a `noise` riser, a beat of silence.
+- **Trap** (130–150 BPM, written half-time; `808`, `edm` or `drums` kit, `bell`, `pluck`, `pad`, `epiano`, `chop`, `shout`):
+  - Progressions (in A minor): i–VII–VI–V (Am → G → F → E); i–VI–III–VII (Am → F → C → G); i–iv–i–v (Am → Dm → Am → Em); or one i bar looped.
+  - Drums: snare (38) and clap (39) together on step 9 only. Kick (36) on step 1 and two or three of steps 4, 8, 11, 14, never on 9. Hats (42) on every 16th at `vel` 0.3–0.5.
+  - Hat rolls on the last beat or half-beat of a bar: triplet 8ths (32 ticks), then triplet 16ths (16 ticks), then 32nds (12 ticks), with `vel` rising from 0.2 to 0.7.
+  - `808` roots in keys 31–43, a note per kick with `len` up to the next hit. Glide into the next note: `bend` [[48,0],[72,5]] on a `len` 72 note, the next note 5 semitones up. A drop: `bend` [[0,0],[96,-12]]. `mix.duck` 0.5 on the `808` with `duckBy` on the drums lets the kick through.
+  - Sparse pentatonic `bell` melody, keys 72–91; `shout` ad-libs ("yeah", "woo") at phrase ends.
+- **Lo-fi hip-hop** (70–90 BPM; `epiano`, `brushes` or soft `drums`, `upright` or `finger`, `guitar`, `vibes`, `pad`, `sample`):
+  - Progressions (in C): ii9–V13–Imaj9 (Dm9 → G13 → Cmaj9); Imaj7–vi7–ii7–V7 (Cmaj7 → Am7 → Dm7 → G7); IVmaj7–iii7–vi9 (Fmaj7 → Em7 → Am9); iii7–vi7–ii7–V7 (Em7 → Am7 → Dm7 → G7).
+  - Swing: off 8ths at tick 56 of the beat (full swing is 64); push notes ±3 ticks off the grid and vary `vel` by ±0.05.
+  - Drums: kick (36) on steps 1 and 11, snare (38) on 5 and 13, closed hat (42) 8ths at `vel` 0.25–0.4.
+  - `epiano` 7th and 9th chords in keys 55–70, `len` 192–384, with the notes 2–6 ticks apart (rolled). Roll off the top: `mix.eq` lowpass 6000, `mix.reverb` 0.25.
+  - Bass: `upright` or `finger`, root–5th quarters, keys 28–45. A `vibes` or `guitar` melody on top.
+  - Vinyl, if a crackle file is in the song's folder: a `sample` channel with `samples` {"60": "sfx/crackle.wav"}, `gain` 0.2.
+- **Synthwave / 80s** (95–120 BPM; `saw`, `square`, `brass`, `pad`, `sub` or `ebass`, `drums`, `eguitar`, `sax`, `synchoir`):
+  - Progressions (in A minor): i–VII–VI–V (Am → G → F → E); i–VI–III–VII (Am → F → C → G); I–vi–IV–V (C → Am → F → G).
+  - Bass: 16th pulses on the root (`sub` or `ebass`, keys 28–40), an octave up on every fourth 16th.
+  - Drums: kick (36) on steps 1, 5, 9 and 13, snare (38) with a clap (39) on 5 and 13, closed hat (42) 8ths. A falling tom fill (50 → 41) on the last beat.
+  - The big snare: 38 and 39 on a channel of their own with `mix.reverb` 0.6 and `mix.comp`, loudest in the kit. There is no gate, so leave a rest after it.
+  - A `saw` or `pluck` 16th arpeggio (keys 60–84, `mix.delay` 0.3) over a held `pad`, `brass` stabs (keys 60–72) in the chorus.
+  - Solo: `sax` (keys 55–76), or a `saw` lead with scoops `bend` [[0,-2],[24,0]].
+- **Chiptune** (130–180 BPM; `chip`, `square`, `triangle`, `drums`, `noise`):
+  - Progressions (in C): I–V–vi–IV (C → G → Am → F); the boss-battle i–VI–VII–i (Am → F → G → Am); the hero I–bVII–IV–I (C → Bb → F → C); ii–V–I (Dm → G → C). Repeat the whole loop up a whole step for the last pass.
+  - Chords are arpeggios: one voice cycles through the chord tones in fast 32nds (12 ticks) or 16ths (24), on `square` in keys 60–79.
+  - `triangle` bass: 8ths that jump an octave, keys 36–55. Lead on `chip`, keys 72–96, answered by a `square` a 3rd above.
+  - Drums: `drums` with only kick (36), snare (38) and closed hat (42), `mix.reverb` 0. Kick on 1 and 9 (every beat for a stage theme), snare on 5 and 13. `noise` is a riser, not a hat: use it for swells.
+  - A laser: a short note with `bend` [[0,12],[12,0]]. End a loop on the V chord.
+
+## Japanese pop and rock
+
+- **Anime / idol pop / J-pop** (150–185 BPM; `supersaw`, `strings`, `ebass`, `piano`, `eguitar` or `distguitar`, `drums` or `rock` kit, `shout`, `bell`, `harp`):
+  - Progressions (in C): the royal road IV–V–iii–vi (Fmaj7 → G → Em7 → Am); vi–IV–V–I (Am7 → Fmaj7 → G → C); IV–III7–vi–I7 (Fmaj7 → E7 → Am → C7); pre-chorus IV–V–IV–V (F → G → F → G). Last chorus a whole step up.
+  - Drums: kick (36) on steps 1, 7, 9 (and 15), snare (38) on 5 and 13, 8th hats (42), open hat or ride in the chorus, a crash (49) on step 1 of each section after a tom fill (50 → 48 → 45 → 41).
+  - `ebass` busy: 8ths on the root with octave jumps and a 16th run into each chord change, keys 28–52, locked to the kick.
+  - Chords: `supersaw` (`mix.duck` 0.5) with high staccato `strings` in the chorus, or a band: a `distguitar` pair plus `piano` 8ths.
+  - Shape: 4-bar hook intro, verse, pre-chorus, chorus, a half-time bridge of `strings` and `piano`, then the key change. Gang calls on `shout` ("hey" on beats 2 and 4) in the intro.
+- **J-rock** (150–200 BPM; `distguitar`, `eguitar`, `ebass`, `rock`; recorded `heavy`, `crunch`, `chug`, `clean`):
+  - Progressions (in C or A minor): vi–IV–V–I (Am → F → G → C); the royal road IV–V–iii–vi (Fmaj7 → G7 → Em7 → Am); i–VI–VII in minor (Am → F → G); I–V–vi–iii–IV–I–IV–V for a big last chorus.
+  - Power chords (root, 5th, octave) on `distguitar`; full triads get muddy under distortion.
+  - Verse: palm-muted 8ths (`vel` 0.3). Chorus: open chords that ring for a bar.
+  - Two `distguitar` channels play the same part, panned -0.8 and 0.8. A panned guitar note plays its side's own take (slightly detuned and a few ms loose), so the pair stays wide. That pair counts as one part.
+  - `ebass`: 8th notes on the root, locked to the kick.
+  - `rock` drums: 8th-note hats in the verse, open hat or ride in the chorus, a crash (49) on beat 1 of every section with a tom fill into it.
+  - Last chorus up a half or whole step.
+  - `eguitar` or `clean` arpeggios for verses.
+  - Synth `distguitar` for wide double-tracked walls and `vel` palm mutes; recorded `heavy` or `crunch` for amp character on leads and riffs, `chug` for recorded palm mutes. Mixing synth and recorded guitars works.
+
+## Band and groove
+
+- **Jazz** (`piano` or `epiano`, `sax`, `trumpet`, `trombone`, `vibes`, an `upright` bass, `drums` or `brushes`):
+  - Progressions (in C): ii–V–I with rootless 9th/13th voicings (Dm9 → G13 → Cmaj9); I–vi–ii–V (Cmaj7 → A7 → Dm7 → G7); iii–VI7–ii–V (Em7 → A7 → Dm7 → G7); the minor ii–V–i (Bm7b5 → E7b9 → Am6).
+  - Swing: write 8th notes at ticks 0 and 64 of each beat (96 ticks per beat).
+  - Walking bass on quarter notes; `upright` covers keys 28–67.
+  - The ride pattern "ding ding-a ding" goes on the ride (51): every beat, plus the swung "and" (tick 64) of 2 and 4, with the hat (44) on 2 and 4. Use 53 for the bell.
+  - `brushes` for ballads: a swirl on 40 held for the bar, a slap on 38 on 2 and 4.
+  - Comp on the "and" of 2 and 4.
+  - Mellow piano: `vel` 0.3–0.45 at 60–80 BPM.
+- **Funk / city pop** (95–120 BPM; `finger` or `slap`, `clean`, `organ`, `piano` or `epiano`, `flute`, `strings`, `choir` or `ooh`, `shout`, `drums`):
+  - Progressions (in C): IVmaj7–III7–vi7–v7–I7 (Fmaj7 → E7 → Am7 → Gm7 → C7); ii7–V7 vamps (Dm9 → G13); I7–IV7 one-chord-per-bar funk (C9 → F9); a half step up for the last chorus.
+  - Cutting guitar on `clean`: every 16th of the bar is a strum. A few accented offbeats are open three-note chords (short, so they choke); the rest are dead notes (`vel` 0.3) on the same chord. Without the dead notes the stabs sound like a horn. Strum by offsetting a chord's notes 1–2 ticks.
+  - Bass on `finger`: syncopated 16ths on the roots with octave jumps and ghost notes (`vel` 0.3); `slap` for a slapped chorus, octaves popping on the offbeats.
+  - `organ` holds the chords under the band (`vel` 0.7 for the percussive click on comping stabs); the piano comps on the dotted-8th push.
+  - Gang shouts on `shout`: one "hey!" (or "ha!") on a beat between phrases, not over the lead.
+  - `flute` for the hook in keys 72–96; strings and `ooh` for a breakdown.
+  - Drums: four-on-the-floor or a backbeat with 16th hats, accents on the offbeats.
+- **R&B / neo-soul** (65–95 BPM; `epiano`, `finger`, `piano`, `drums` or `brushes`, `guitar` or `clean`, `ooh` or `choir`, `vibes`, `pad`):
+  - Progressions (in C): ii9–bII13–Imaj9 with a tritone sub (Dm9 → Db13 → Cmaj9); Imaj9–iii7–vi9–ii9 (Cmaj9 → Em7 → Am9 → Dm9); the backdoor IVmaj9–bVII13–Imaj9 (Fmaj9 → Bb13 → Cmaj9).
+  - Laid-back groove: the off-16th of each 8th 6–10 ticks late. Snare (38) on 5 and 13, 8–12 ticks late. Ghost snares (`vel` 0.25) on 8 and 12, hats (42) on 16ths at `vel` 0.25–0.5, kick (36) on 1 and a loose 7 or 11.
+  - `epiano` voicings in keys 55–76: 3rd and 7th low, 9th and 13th on top, rolled 3–5 ticks apart. Push each next chord an 8th early.
+  - `finger` bass: syncopated 16ths with ghost notes (`vel` 0.3), keys 28–48, a few ticks late.
+  - Backing vocals: `ooh` or `choir` in stacked 3rds (keys 60–72).
+- **Blues / shuffle** (60–130 BPM; `organ`, `crunch`, `piano`, `upright` or `finger`, `sax`, `drums`):
+  - 12-bar blues in C (one chord per bar): C7 ×4 | F7 ×2, C7 ×2 | G7, F7, C7, G7. Quick change: F7 in bar 2. Minor blues: Cm7 ×4 | Fm7 ×2, Cm7 ×2 | Ab7, G7, Cm7, G7. A jazz turn: Dm7 → G7 in bar 12.
+  - Shuffle: write 8ths as triplets, at ticks 0 and 64 of each beat. Hat or ride (42 or 51): ticks 0 and 64 on every beat; kick (36) on steps 1 and 9; snare (38) on steps 5 and 13. For a slow 12/8 blues (55–70 BPM), hat on every triplet (32 ticks).
+  - Walking bass on `upright` or `finger` (keys 31–48): quarter notes through the root, 3rd, 5th, 6th and back; or the boogie figure (root, root, 5th, 6th, b7, 6th, 5th), 8ths, shuffled.
+  - `organ` holds the chord (`vel` 0.7 for the click).
+  - Licks on `crunch`: scoops `bend` [[0,-1],[24,0]] and whole-step bends [[0,0],[48,2]]; answer each lick two bars later. Stop-time (everyone hits beat 1, then rests) under a vocal verse.
+- **Metal** (110–200 BPM; `heavy`, `chug`, `distguitar`, `crunch`, `ebass`, `rock` kit, `choir`, `strings`):
+  - Progressions (in C minor): i–bVI–bVII (Cm → Ab → Bb); i–bVII–bVI–V (Cm → Bb → Ab → G) epic; i–bII (Cm → Db) for the dark riff; i–bIII–bVI–bVII (Cm → Eb → Ab → Bb). Recorded `chug` and `heavy` start at key 40: write them in E minor (E = 40).
+  - Drop tuning: pedal the lowest key (36 on `distguitar`, 40 on the recorded guitars), power chords above it on the accents.
+  - Riff: the gallop at ticks 0, 48, 72 of each beat, palm-muted (`distguitar` `vel` 0.3, or `chug`), with a ringing chord (`vel` 0.8) on the accents.
+  - `rock` drums: double kick (36) on every 16th in fast sections, snare (38) on 5 and 13; in a breakdown, half-time with the snare on step 9 only. Crash (49) or china (52) on step 1 of each bar, toms (50 → 41) for fills. `ebass` on the guitar's root, 8ths, keys 24–36.
+  - Two `distguitar` channels panned -0.8 and 0.8 play the riff; `heavy` takes the lead (a dive bomb: `bend` [[0,0],[96,-24]]). A clean `eguitar` intro; `choir` or `strings` behind the chorus.
+- **Reggae / ska** (reggae 70–90 BPM, ska 150–180; `clean`, `organ`, `finger`, `drums`, `trumpet`, `trombone`, `sax`, `piano`):
+  - Progressions (in C): I–IV (C → F), two bars each; I–vi–IV–V (C → Am → F → G) rocksteady; ska I–IV–V–I (C → F → G → C); minor i–iv–V (Am → Dm → E).
+  - One-drop: kick (36) with the side stick (37) on step 9 and nothing on beat 1; closed hat (42) on 8ths, the off-8th late (tick 56 of the beat). In ska: kick on 1 and 3, snare (38) on 5 and 13.
+  - Skank: a `clean` three-note chord (short, `len` 24, so it chops) on beats 2 and 4 (steps 5, 13) in reggae, on every offbeat 8th (steps 3, 7, 11, 15) in ska.
+  - Bubble: `organ`, short notes (`len` 18) on the offbeat 8ths plus the 16th after each.
+  - Bass: `finger`, keys 28–43, round and melodic with a rest on beat 1, a line of 1–2 bars repeated.
+  - Ska horns: `trumpet`, `sax` and `trombone` in 3-part stabs on the offbeats (steps 3, 7), or a 4-bar riff; trombone lowest.
+
+## Acoustic and world
+
+- **Bossa nova / Latin** (110–140 BPM; `guitar`, `upright`, `brushes` or `drums`, `flute`, `piano` or `epiano`, `vibes`, `sax`):
+  - Progressions (in C): I–II7–ii–V (Cmaj9 → D9 → Dm7 → G7); iii–VI7–ii–V (Em7 → A7 → Dm7 → G7); IVmaj7–iv6–Imaj7 (Fmaj7 → Fm6 → Cmaj7); minor Am6 → Bm7b5 → E7b9 → Am6.
+  - Bossa clave on the side stick (37), over 2 bars: bar 1 steps 1, 7, 13; bar 2 steps 5, 11. Hat (42) on 8ths at `vel` 0.25.
+  - Bass: `upright` root on step 1 (`len` 144), 5th on step 7 (`len` 48), root on step 9, 5th on step 15, in keys 28–48. The kick (36) at `vel` 0.3 plays the same steps.
+  - `guitar` nylon-ish: a bass note (keys 40–52) on beats 1 and 3, and soft 3–4-note chords (7ths and 9ths, strummed 1–2 ticks apart, `len` 36) on the clave steps.
+  - `flute` melody in keys 72–91, `vibes` or `piano` comping, `vel` 0.3–0.45. For samba, maracas (70) on every 16th.
+- **Tango** (110–130 BPM; `accordion`, `violin`, `strings`, `piano`, `upright`, `pizz`):
+  - Progressions (in A minor): i–iv–V7–i (Am → Dm → E7 → Am); i–VI–iiø–V7 (Am → F → Bm7b5 → E7b9); the circle of fifths Am → Dm → G7 → Cmaj7 → Fmaj7 → Bm7b5 → E7b9 → Am.
+  - Marcato in 4: `upright` (root and 5th, keys 28–48) and `piano` chords on every beat (steps 1, 5, 9, 13), short (`len` 48), accented on 1 and 3 (`vel` 0.7 against 0.45).
+  - The 3-3-2 in 8ths: hits on steps 1, 7, 13 (ticks 0, 144, 288) from the accordion and strings.
+  - The habanera, per half bar: ticks 0, 72, 96, 144 (steps 1, 4, 5, 7 and 9, 12, 13, 15), on `upright` or `pizz`.
+  - `accordion` carries the melody in keys 60–84, with `bend` [[0,-1],[12,0]] scoops into notes; `violin` answers, with a slide [[0,-2],[24,0]]. `strings` hold chords under the second phrase.
+  - Drag into beat 1 with three 16th pickups (the arrastre). Finish with two short chords after a pause.
+- **Folk / acoustic** (80–130 BPM; `guitar`, `violin`, `accordion`, `upright`, `harp`, `flute`, `piano`):
+  - Progressions (in C): I–IV–V–I (C → F → G → C); I–V–vi–IV (C → G → Am → F); vi–IV–I–V (Am → F → C → G); I–bVII–IV–I (C → Bb → F → C).
+  - Strum, down-up in 8ths: steps 1, 5, 7, 11, 13, 15 (down on the beats, up between). Lowest string first on a down, highest first on an up, 1–2 ticks apart.
+  - `upright` boom-chick: root on 1, 5th on 3, keys 28–48.
+  - `violin` fiddle lines (keys 67–91), `accordion` chords in the chorus, `harp` arpeggios (keys 60–84).
+  - Jig (6/8): triplet 8ths, 32 ticks apart, a pulse every beat (ticks 0, 96, 192, 288), the first of each three accented.
+  - For the last chorus, stomp and clap: kick (36) every beat, clap (39) on 2 and 4.
+  - A solo `guitar` first, bass and violin in verse 2, everyone in the last chorus.
+- **Ballad** (60–80 BPM; `piano`, `strings`, `violin`, `pizz`, `guitar`, `pad`, `harp`, `glock`, `timpani`, `noise`):
+  - Progressions (in C): the Canon I–V–vi–iii–IV–I–IV–V; a falling bass I–V/7–vi–I/5–IV (C → G/B → Am → C/G → F); vi–IV–I–V; IV–V–iii–vi; IV–iv–I (F → Fm → C) for a sad turn.
+  - Verse 1 is `piano` alone: roots in the left hand, broken chords in the right.
+  - `strings` come in at the chorus with whole-note chords (`vel` 0.3–0.4, so they swell in), and a `violin` counter-line fills the gaps in the melody; `pizz` for a lighter verse.
+  - Drums come in at verse 2 with the side stick (37) on 2 and 4; the full kit and a crash arrive in the chorus.
+  - `guitar` strum: put a chord's notes 1–2 ticks apart, lowest string first.
+  - Into the last chorus, a `noise` swell (one note held for the bar before) or a `timpani` roll (fast repeated hits); that chorus goes up a whole step. End on a held chord.
+  - `harp` for glissandi (fast runs, a 16th or 32nd apart) and `glock` for music-box hooks an octave or two above the melody.
+
+## Cinematic
+
+- **Orchestral / cinematic** (60–140 BPM; `strings`, `trumpet`, `trombone`, `brass`, `timpani`, `choir`, `harp`, `glock`, `piano`, `flute`, `noise`):
+  - Progressions (in C minor): i–VI–III–VII (Cm → Ab → Eb → Bb); i–bVII–bVI–V (Cm → Bb → Ab → G); heroic I–bIII–IV–I (C → Eb → F → C); lydian Imaj7–II (Cmaj7 → D).
+  - Ostinato: `strings` 16ths or 8ths cycling root, 5th, octave, 5th (keys 48–72) at `vel` 0.5–0.8; soft notes swell in too slowly for short ones.
+  - Build with layers, one every 2–4 bars: `piano` or `harp` alone; the `strings` ostinato; `timpani` pulses (C = 48, G = 43) and a `choir` chord; `trombone` and `trumpet` on the motif in open 5ths and octaves; then everything and a crash (49).
+  - Hit: `timpani` and a low `trombone` on beat 1 with a crash, a bar of silence, after a `noise` riser.
+  - `glock` (keys 79–96) on chord tones for sparkle; `harp` glissandi in 16ths or 32nds; `flute` for a theme (keys 72–91). `mix.reverb` 0.4–0.6 throughout.

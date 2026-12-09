@@ -104,3 +104,16 @@ test("Monitor word diff: insertions and deletions on words, the new text's line 
   const big = "w ".repeat(600);
   assert.deepEqual(wdiff(big, big + "x"), [{ op: "=", t: big + "x" }], "over the cap: no highlights");
 });
+
+test("POST /api/run with restart stops a playing loop, waits for it to end, then starts the new run at `from`", async () => {
+  const { s, post, until, get } = await setup(song([ch("a")]));
+  try {
+    assert.equal((await post("/api/run", { pattern: "p", pace: 1920 })).status, 202);
+    assert.equal((await post("/api/run", { from: 384 })).status, 409);
+    assert.equal((await post("/api/run", { pace: 1920, from: 384, restart: true })).status, 202);
+    const start = await until((es) => es.find((e) => e.type === "run.start" && e.from === 384));
+    await until((es) => es.some((e) => e.type === "loop.end") && es.some((e) => e.type === "run.end" && e.runId === start.runId));
+    for (let i = 0; i < 100 && (await get("/api/state")).running; i++) await sleep(20);
+    assert.equal((await get("/api/state")).running, false);
+  } finally { await s.close(); }
+});
