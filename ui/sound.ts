@@ -149,7 +149,7 @@ function amp(r: Rig, ch: string, p: number, lvl: number, x?: Chain) {
 // Without a `mix` a channel plays straight into the rig as before (the shared pump, the sound's own reverb).
 type Chain = { key: string; input: GainNode; duck: GainNode; depth: number; by?: string; own: boolean };
 const PUMPED = new Set(["pluck", "bell", "marimba"]); // the one-shots that sit on the pump, next to SUSTAIN's `pumped`
-const late = (m: any) => (m?.comp ? LOOK : 0); // a compressed channel plays its notes this much early, so it lands on time
+const late = (m: any, rate: number) => (m?.comp ? Math.floor(LOOK * rate) / rate : 0); // a compressed channel plays its notes this much early, so it lands on time: the lookahead in whole frames, as the compressor counts it (6 ms would put a note at tick 0 before the file's start)
 function chainOf(r: Rig, ch: string, kind: string, m: any): Chain {
   const key = `${ch} ${kind} ${JSON.stringify(m)}`;
   let x = r.chains.get(key);
@@ -521,7 +521,7 @@ export function voiceStart(id: string, key: number, plugin: string, o: VoiceSoun
   if (!live() || tones.has(id)) return;
   const kind = kindOf(plugin, o.sound);
   if (!ONESHOT.has(kind) && tones.size >= MAX) return;
-  const t = Math.max(ac!.currentTime, when(at) - late(o.mix)), v = note(R, kind, key ?? 60, t, o.gain ?? 1, o.vel, o.pan, o.ch, o.dur, o.bpm, o.text, o.mix, o.bend, o.samples, o.off);
+  const t = Math.max(ac!.currentTime, when(at) - late(o.mix, ac!.sampleRate)), v = note(R, kind, key ?? 60, t, o.gain ?? 1, o.vel, o.pan, o.ch, o.dur, o.bpm, o.text, o.mix, o.bend, o.samples, o.off);
   stats.started++;
   if (!v) { stats.stopped++; if (KITS.includes(kind) && (key === 35 || key === 36)) stats.kicks++; return; }
   tones.set(id, { ...v, until: t + Math.max(0.05, (o.dur ?? 0) * 0.92) }); stats.active = tones.size;
@@ -668,7 +668,7 @@ export async function renderWav(s: Score, rate = RATE, stem?: string): Promise<A
   const m = stem ? { ...s.mix, master: "none" } : s.mix ?? {}, pre = Math.floor(LOOK * rate), lead = pre / rate, skip = pre + (m.master === "none" ? 0 : pre);
   const sec = (ticks: number) => (ticks * 60) / s.bpm / 96, length = Math.ceil((sec(s.end) + 2) * rate) + skip;
   const c = new OfflineAudioContext(2, length, rate), r = rig(c, 0.8, m), chs = new Map(s.channels.map((x) => [x.id, x]));
-  const kindAt = (id: string) => kindOf(chs.get(id)?.plugin ?? "script", chs.get(id)?.sound), time = (n: Score["notes"][number]) => sec(n.start) + lead - late(chs.get(n.ch)?.mix);
+  const kindAt = (id: string) => kindOf(chs.get(id)?.plugin ?? "script", chs.get(id)?.sound), time = (n: Score["notes"][number]) => sec(n.start) + lead - late(chs.get(n.ch)?.mix, rate);
   const kick = (n: Score["notes"][number]) => KITS.includes(kindAt(n.ch)) && (n.key === 35 || n.key === 36);
   const notes = s.notes.filter((n) => !stem || n.ch === stem || kick(n)).sort((a, b) => time(a) - time(b)), plays = (n: Score["notes"][number]) => !stem || n.ch === stem; // time order: each kick's pump automation cancels what follows it
   const miss = await loadSamples(c, notes.filter(plays).flatMap((n) => fileOf(kindAt(n.ch), n.key, n.vel ?? 0.5, n.text, chs.get(n.ch)?.samples) ?? [])); // decode before rendering starts (a no-op for the files the live tab has)

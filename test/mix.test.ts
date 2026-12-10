@@ -172,7 +172,7 @@ test("a channel's mix changes the sound: highpass, pan, compressor, reverb, dela
     channels: [ch("ref", "saw", [45]), ch("hp", "saw", [45], { mix: { eq: { highpass: 1500 } } }), ch("left", "saw", [45], { mix: { pan: -1 } }), ch("tri", "triangle", [60]),
       ch("comp", "triangle", [60], { mix: { comp: { threshold: -45, ratio: 20, attack: 0.002, release: 0.05 } } }), ch("wet", "triangle", [60], { mix: { reverb: 1 } }),
       ch("clave", "drums", [75]), ch("echo", "drums", [75], { mix: { delay: 1 } })],
-    patterns: [{ id: "p", lengthSteps: 128, notes: { ref: one(0, 45), hp: one(1, 45), left: one(2, 45), tri: one(3, 60), comp: one(4, 60), wet: one(5, 60), clave: one(6, 75), echo: one(7, 75) } }],
+    patterns: [{ id: "p", lengthSteps: 128, notes: { ref: one(0, 45), hp: one(1, 45), left: one(2, 45), tri: one(3, 60), comp: [{ start: 0, len: 96, key: 60 }, ...one(4, 60)], wet: one(5, 60), clave: one(6, 75), echo: one(7, 75) } }],
   }));
   const m = await mcp(file);
   try {
