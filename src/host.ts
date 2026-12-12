@@ -6,7 +6,7 @@ import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { score } from "./cli.ts";
 import { saveAudio, wavSeconds, which } from "./export.ts";
-import { measure } from "./loudness.ts";
+import { balance, bandDb, bandPower, measure } from "./loudness.ts";
 import { checkSchema } from "./mixer.ts";
 import { loadProject, pos, sectionsOf, starter, validate, type Err } from "./project.ts";
 import { appendEvent, loggedRender, refresh, writeJson } from "./sync.ts";
@@ -308,7 +308,7 @@ export function createHost(o: { file?: string; scope: keyof typeof RANK; budget?
     // export (renders in the studio's browser)
     {
       name: "audio_export", scope: "edit",
-      description: "Render the song (default: the first arrangement) or one pattern to an audio file in the project's folder, with the studio's instruments. A browser renders it: the open studio's tab, else headless Chromium (also when no studio is open). About 0.3x the song's length (slower if a Firefox tab renders it), progress is reported. file: a plain name like song.mp3 (no path; default: the song name + .mp3). format mp3 (needs ffmpeg on PATH, else you get the WAV and a note) or wav. Refuses to overwrite unless overwrite:true. Returns {file (absolute), format, seconds, bytes, renderedBy: tab|headless, lufs (integrated loudness), peakDb (sample peak, dBFS), sections: [{from, to, patterns, lufs, peakDb}]}: a quiet drop shows as a lower lufs than the chorus, and the drop should usually be the loudest section. Plays the score as written (mute/solo apply; when/pass conditions are not evaluated). stems:true instead writes one WAV per channel that sounds (mute/solo apply) into a folder (file: a plain folder name, default <song>-stems), named <nn>-<channel id>.wav (nn: its place in the channel list), all the length of the mix from the song's start: pre-master (no limiter), each with its own reverb and delay, ducked by the kick like in the mix; they sum to the mix before the master stage. One render per stem, in one browser. overwrite:true replaces the folder's old stems. Returns {folder, stems: [{channel, file, lufs, sections: [lufs per section]}], sections: [{from, to, patterns}], seconds, renderedBy}: each stem's lufs and per-section lufs show which part is missing or too quiet.",
+      description: "Render the song (default: the first arrangement) or one pattern to an audio file in the project's folder, with the studio's instruments. A browser renders it: the open studio's tab, else headless Chromium (also when no studio is open). About 0.3x the song's length (slower if a Firefox tab renders it), progress is reported. file: a plain name like song.mp3 (no path; default: the song name + .mp3). format mp3 (needs ffmpeg on PATH, else you get the WAV and a note) or wav. Refuses to overwrite unless overwrite:true. Returns {file (absolute), format, seconds, bytes, renderedBy: tab|headless, lufs (integrated loudness), peakDb (sample peak, dBFS), bands, sections: [{from, to, patterns, lufs, peakDb, bands}]}: a quiet drop shows as a lower lufs than the chorus, and the drop should usually be the loudest section. bands is the mean power per frequency band in dB re full scale: {sub (<60 Hz), low (60-250), mid (250-2000), high (2000-6000), air (>6000)}, null for none; compare a section's bands with the others'. Plays the score as written (mute/solo apply; when/pass conditions are not evaluated). stems:true instead writes one WAV per channel that sounds (mute/solo apply) into a folder (file: a plain folder name, default <song>-stems), named <nn>-<channel id>.wav (nn: its place in the channel list), all the length of the mix from the song's start: pre-master (no limiter), each with its own reverb and delay, ducked by the kick like in the mix; they sum to the mix before the master stage. One render per stem, in one browser. overwrite:true replaces the folder's old stems. Returns {folder, stems: [{channel, file, lufs, sections: [lufs per section]}], sections: [{from, to, patterns, bands, buried}], seconds, renderedBy}: each stem's lufs and per-section lufs show which part is missing or too quiet. A section's bands is {sub|low|mid|high|air: {db (summed stem power), parts: {channel: % of that band}}}, listing the channels with at least 5%; buried lists the channels that have notes in the section (not just a tail: 20 dB or more under the channel's own loudest section counts as one) but can't be heard: while they sound they reach 5% of no band (masked), or they are 30 dB or more under the section's loudness.",
       inputSchema: obj({ file: S, format: S, arrangement: S, pattern: S, overwrite: B, stems: B }),
       run: async (a: any, c: Ctx) => {
         if (!h.render) throw new Error(NO_EXPORT);
@@ -318,7 +318,7 @@ export function createHost(o: { file?: string; scope: keyof typeof RANK; budget?
         if (a.stems === true) { // one WAV per channel, written as each lands
           if (a.format != null && a.format !== "wav") throw new Error('stems are WAV only: leave out format or pass "wav"');
           if (a.file != null && !STEM_DIR.test(a.file)) throw new Error("file must be a plain folder name like song-stems (letters, digits, _ . -; no slashes)");
-          const name = a.file ?? `${slug}${pat}-stems`, out = join(dir, name), idx = new Map<string, number>((s.p.channels ?? []).map((x: any, i: number) => [x.id, i])), stems: { channel: string; file: string; lufs: number | null; sections: (number | null)[] }[] = [];
+          const name = a.file ?? `${slug}${pat}-stems`, out = join(dir, name), idx = new Map<string, number>((s.p.channels ?? []).map((x: any, i: number) => [x.id, i])), stems: { channel: string; file: string; lufs: number | null; sections: (number | null)[] }[] = [], parts: Parameters<typeof balance>[0] = [];
           if (existsSync(out) && a.overwrite !== true) throw new Error(`${out} already exists: pass overwrite:true or another file name`);
           let seconds = 0; c.summary = `${name}/`;
           const secs = sectionsOf(s.p, { arrangement: a.arrangement, pattern: a.pattern }), spans = secs.map((x) => x.span);
@@ -326,12 +326,15 @@ export function createHost(o: { file?: string; scope: keyof typeof RANK; budget?
             if (!idx.has(ch) || stems.some((x) => x.channel === ch)) throw new Error(`unexpected stem '${ch}'`);
             if (!stems.length) { mkdirSync(out, { recursive: true }); for (const f of readdirSync(out)) if (STEM.test(f)) rmSync(join(out, f)); } // only once the render works: the old stems go, other files stay
             const file = join(out, `${String(idx.get(ch)! + 1).padStart(2, "0")}-${ch.replace(/[^\w.-]+/g, "-")}.wav`);
-            const l = measure(wav, spans);
+            const l = measure(wav, spans), bp = bandPower(wav, spans, true);
+            parts.push({ id: ch, spans: bp.spans.map((x, i) => l.spans[i].lufs === null ? null : x), lufs: l.spans.map((x) => x.lufs), frames: bp.frames, // silent in a span: null
+              plays: secs.map((x) => x.patterns.some((pid) => { const q = (s.p.patterns ?? []).find((y: any) => y.id === pid); return q?.notes?.[ch]?.length || q?.steps?.[ch]?.some(Boolean); })) }); // plays: a pattern there has notes (or steps) for it, not just a tail
             writeFileSync(file, wav); stems.push({ channel: ch, file, lufs: l.lufs, sections: l.spans.map((x) => x.lufs) }); seconds = wavSeconds(wav); c.progress(`stem ${stems.length}: ${ch}`);
           });
           if (mixed) throw new Error("the studio tab rendered the mix, not stems: it runs an older AgentLoops, so reload it and retry");
           if (!stems.length) throw new Error("no channel sounds in this range (all muted, or no notes)");
-          return { folder: out, stems, sections: secs.map(({ span, ...x }) => x), seconds: Math.round(seconds * 100) / 100, renderedBy: by };
+          const bal = balance(parts);
+          return { folder: out, stems, sections: secs.map(({ span, ...x }, i) => ({ ...x, ...bal[i] })), seconds: Math.round(seconds * 100) / 100, renderedBy: by };
         }
         if (a.file != null && !EXPORT_FILE.test(a.file)) throw new Error("file must be a plain name like song.mp3 or song.wav (letters, digits, _ . -; no folders)");
         if (a.format != null && !["mp3", "wav"].includes(a.format)) throw new Error('format must be "mp3" or "wav"');
@@ -344,9 +347,9 @@ export function createHost(o: { file?: string; scope: keyof typeof RANK; budget?
         const secs = sectionsOf(s.p, { arrangement: a.arrangement, pattern: a.pattern });
         const { wav: w, by } = await h.render({ arrangement: a.arrangement, pattern: a.pattern }, c), wav = w!;
         const r = await saveAudio(wav, { out, wavOut, format, ffmpeg, title: String(s.p.name ?? slug), overwrite: a.overwrite === true, signal: c.signal });
-        const l = measure(wav, secs.map((x) => x.span));
-        return { ...r, seconds: Math.round(wavSeconds(wav) * 100) / 100, renderedBy: by, lufs: l.lufs, peakDb: l.peakDb,
-          sections: secs.map(({ span, ...x }, i) => ({ ...x, lufs: l.spans[i].lufs, peakDb: l.spans[i].peakDb })) };
+        const l = measure(wav, secs.map((x) => x.span)), bp = bandPower(wav, secs.map((x) => x.span));
+        return { ...r, seconds: Math.round(wavSeconds(wav) * 100) / 100, renderedBy: by, lufs: l.lufs, peakDb: l.peakDb, bands: bandDb(bp.whole),
+          sections: secs.map(({ span, ...x }, i) => ({ ...x, lufs: l.spans[i].lufs, peakDb: l.spans[i].peakDb, bands: bandDb(bp.spans[i]) })) };
       },
     },
     // run

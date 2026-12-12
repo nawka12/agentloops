@@ -103,6 +103,9 @@ test("audio_export via a connected tab: the relayed MCP call returns the file", 
       ["25:01", "29:01", ["break"]], ["29:01", "33:01", ["verse"]], ["33:01", "37:01", ["verse"]], ["37:01", "41:01", ["build"]], ["41:01", "45:01", ["chorus", "sparkle"]], ["45:01", "49:01", ["chorus", "sparkle"]], ["49:01", "53:01", ["outro"]],
     ]);
     assert.ok(r.sections.every((x: any) => (x.lufs === null || typeof x.lufs === "number") && (x.peakDb === null || typeof x.peakDb === "number")), JSON.stringify(r.sections));
+    const bandKeys = ["sub", "low", "mid", "high", "air"]; // silence: every band null
+    assert.deepEqual(Object.keys(r.bands), bandKeys);
+    assert.ok(r.sections.every((x: any) => bandKeys.every((k, i) => Object.keys(x.bands)[i] === k && x.bands[k] === null)), JSON.stringify(r.sections));
     assert.ok(existsSync(r.file) && r.bytes > 1000, JSON.stringify(r));
     if (ffmpeg) { // tags, and the temporary WAV is gone
       assert.match(readFileSync(r.file).toString("latin1"), /AgentLoops/);
