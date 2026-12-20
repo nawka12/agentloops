@@ -297,6 +297,17 @@ As built: the old supersaw scored 0.23 dB on the test's drift measure (the level
 
 Not built: bends in `noise`'s band or the vowel filters, portamento from one note into the next, a bend on a cymbal or `shout`.
 
+### 18: 8-bit pulses (2026-12-20)
+
+Kawaii bass leans on 8-bit leads, and `chip` (a 50% square through a 5.2 kHz lowpass, with vibrato and reverb) is a softened one. The reference was Ayunda Risu's "S.O.R.e : Song of Reality" (143.5 BPM), split with demucs and read note by note with basic-pitch: a pulse of duty d has harmonic n at |sin(πnd)| / n, so 50% has no even harmonics, 25% none at multiples of 4, 12.5% none at multiples of 8.
+
+- Found: 25% pulse 16th runs up the chord (1:37.7, D#4 F#4 G#4, harmonics 2-14 within ~1 dB of the 25% series, 4, 8, 12, 16 gone) and an intro lead whose last note (C#5) dives about an octave in ~0.23 s; raw 50% squares in the verses (0:25-0:45, 1:10-1:20, odd harmonics only, still -17 dB at 4-5 kHz, so unfiltered). No 12.5%, no NES triangle, no 8-bit drums: the kit is an ordinary EDM one and the bass a filtered synth bass.
+- [x] `pulse12`, `pulse25`, `pulse50`: one PeriodicWave per duty (256 harmonics, DC removed, shared per context), no filter, no reverb send, 2 ms attack, flat hold, 30 ms release. Levels within 0.6 dB of each other and of `triangle` (no master stage, ~-27 LUFS for a half-bar note).
+- [x] Manual, sounds and genre tips (kawaii bass: `pulse25` runs and the octave dive with `bend`; chiptune moves from `square` to the pulses).
+- [x] Test: `test/chip.test.ts` (each width's harmonics 2-8 against the series, the nulls under -40 dB, the 23rd at 10 kHz unfiltered).
+- [x] `chipkit` (after the user pointed out S.O.R.e's 8-bit claps, 2026-12-20): its intro has claps on 2 and 4 and hats on the off-beat 8ths, and a clap on each kick into the drop. The clap is NES noise: from 1.5-5 kHz it is -3 dB at 4 kHz, -10 at 6.3 kHz, a null at 8.86 kHz (-26), an image lobe at 10-13 kHz (-12 to -14, a held signal's first sidelobe is -13.3) and a second null near 17.7 kHz, i.e. 1-bit noise held at 8.86 kHz (NES noise period 202), highpassed near 1 kHz, flat for 90 ms then gone by 140 ms; the hats are the same noise from 3 kHz, ~50 ms. Built as the NES 15-bit LFSR (long mode) at 8.86 kHz, one buffer per context; kick a triangle 180 → 45 Hz; snare noise from 600 Hz plus a 220 → 110 Hz triangle. Levels within 1-2 dB of `drums` (clap set near the snares, since `drums`' clap is 8 dB under its snare). Test: the rendered clap's null at -27.4 dB and image at -11.5 dB, gated.
+- Recreation check: S.O.R.e's intro (4 bars) rebuilt in ~/agl-song/sore-intro: band levels within ±3.7 dB of the original over bars 1-3, claps and hats within 2 dB per hit.
+
 ### F (optional): demo songs
 
 A mellow piano piece or a jazz trio (piano, upright, brushes, sax), a J-rock song and a ballad, in `examples/` next to `kawaii-bass.alp.json`, so they show up in the studio Browser.

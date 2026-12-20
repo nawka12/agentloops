@@ -52,7 +52,7 @@ export const INSTRUMENT_GEN = { plugin: "script", params: { code: "return ctx.no
 export const pitchName = (k: number) => ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"][k % 12] + Math.floor(k / 12);
 const PROCS = ["fx.gate", "fx.validator", "fx.formatter", "fx.limiter"];
 // channel `sound` (sonification instrument); keep in sync with SOUNDS in ui/sound.ts
-export const SOUNDS = ["auto", "triangle", "sine", "square", "saw", "supersaw", "sub", "chip", "pluck", "bell", "drums", "piano", "sax", "trumpet", "trombone", "epiano", "organ", "upright", "vibes", "brushes", "eguitar", "distguitar", "ebass", "rock", "guitar", "pad", "noise", "strings", "violin", "harp", "glock", "timpani", "choir", "reese", "acid", "wobble", "808", "brass", "flute", "marimba", "heavy", "crunch", "chug", "clean", "pizz", "chop", "growl", "finger", "slap", "ooh", "shout", "synorgan", "whistle", "synchoir", "accordion", "edm", "sample"];
+export const SOUNDS = ["auto", "triangle", "sine", "square", "saw", "supersaw", "sub", "chip", "pulse12", "pulse25", "pulse50", "pluck", "bell", "drums", "piano", "sax", "trumpet", "trombone", "epiano", "organ", "upright", "vibes", "brushes", "eguitar", "distguitar", "ebass", "rock", "guitar", "pad", "noise", "strings", "violin", "harp", "glock", "timpani", "choir", "reese", "acid", "wobble", "808", "brass", "flute", "marimba", "heavy", "crunch", "chug", "clean", "pizz", "chop", "growl", "finger", "slap", "ooh", "shout", "synorgan", "whistle", "synchoir", "accordion", "edm", "chipkit", "sample"];
 export const AUDIO_TYPES: Record<string, string> = { ".wav": "audio/wav", ".ogg": "audio/ogg", ".flac": "audio/flac", ".mp3": "audio/mpeg" }; // the files a `sample` channel plays
 /** why `f` can't be a `sample` file (a relative path inside the song's folder: forward slashes, no . or .. segments, an audio extension), or undefined. Pure: whether the file exists is the export's business */
 export function badSamplePath(f: any) {
@@ -62,7 +62,7 @@ export function badSamplePath(f: any) {
   if (f.split("/").some((x) => x === "" || x === "." || x === "..")) return 'must stay inside the song\'s folder (no "..", ".", or empty parts)';
   if (!(f.slice(f.lastIndexOf(".")).toLowerCase() in AUDIO_TYPES)) return `must end in ${Object.keys(AUDIO_TYPES).join(", ")}`;
 }
-export const KITS = ["drums", "brushes", "rock", "edm"], MASTERS = ["limiter", "compressor", "none"]; // the drum kits (their kick ducks), and the song's master stages (ui/sound.ts master())
+export const KITS = ["drums", "brushes", "rock", "edm", "chipkit"], MASTERS = ["limiter", "compressor", "none"]; // the drum kits (their kick ducks), and the song's master stages (ui/sound.ts master())
 const ptr = (...parts: (string | number)[]) =>
   parts.map((x) => "/" + String(x).replace(/~/g, "~0").replace(/\//g, "~1")).join("");
 

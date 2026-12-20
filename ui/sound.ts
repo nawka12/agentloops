@@ -8,9 +8,9 @@ export const sound = { on: load("on", true) as boolean, vol: load("vol", 0.6) as
 const stats = { started: 0, stopped: 0, active: 0, chimes: 0, blips: 0, clicks: 0, events: 0, kicks: 0 };
 (window as any).__sound = stats;
 const MAX = 24; // ponytail: at most 24 sustained live tones; later voices are silent until one ends. Steal the oldest if big chords matter
-export const FAMILIES: Record<string, string[]> = { lead: ["triangle", "sine", "square", "saw", "chip", "brass", "flute", "whistle", "chop"], horns: ["sax", "trumpet", "trombone"], strings: ["strings", "violin", "pizz", "harp"], keys: ["piano", "epiano", "organ", "synorgan", "accordion"], bass: ["sub", "upright", "finger", "slap", "ebass", "reese", "acid", "wobble", "808", "growl"], guitar: ["eguitar", "distguitar", "guitar", "heavy", "crunch", "chug", "clean"], voice: ["choir", "ooh", "shout"], pad: ["supersaw", "pad", "synchoir"], mallets: ["pluck", "bell", "marimba", "vibes", "glock", "timpani"], drums: ["drums", "brushes", "rock", "edm"], fx: ["noise", "sample"] };
+export const FAMILIES: Record<string, string[]> = { lead: ["triangle", "sine", "square", "saw", "chip", "pulse12", "pulse25", "pulse50", "brass", "flute", "whistle", "chop"], horns: ["sax", "trumpet", "trombone"], strings: ["strings", "violin", "pizz", "harp"], keys: ["piano", "epiano", "organ", "synorgan", "accordion"], bass: ["sub", "upright", "finger", "slap", "ebass", "reese", "acid", "wobble", "808", "growl"], guitar: ["eguitar", "distguitar", "guitar", "heavy", "crunch", "chug", "clean"], voice: ["choir", "ooh", "shout"], pad: ["supersaw", "pad", "synchoir"], mallets: ["pluck", "bell", "marimba", "vibes", "glock", "timpani"], drums: ["drums", "brushes", "rock", "edm", "chipkit"], fx: ["noise", "sample"] };
 export const SOUNDS = Object.values(FAMILIES).flat();
-const ONESHOT = new Set(["pluck", "bell", "marimba", "drums", "brushes", "rock", "edm", "shout", "sample"]); // a sound in neither this nor SAMPLED is sustained (see SUSTAIN)
+const ONESHOT = new Set(["pluck", "bell", "marimba", "drums", "brushes", "rock", "edm", "chipkit", "shout", "sample"]); // a sound in neither this nor SAMPLED is sustained (see SUSTAIN)
 const span = (a: number, b: number) => Array.from({ length: (b - a) / 3 + 1 }, (_, i) => a + 3 * i); // a recorded note every minor third
 // Sampled sounds: files ui/samples/<sound>/<root>.mp3 (mf) and <root>-p.mp3 (soft; `soft: false` = mf only). The recording carries its own decay, so the envelope only
 // holds it and releases at the note's end. A held sound has a `loop` [start, end] (s, the same for all its files; keep in sync with scripts/samples.mjs): each file ends at the
@@ -45,7 +45,7 @@ const SAMPLED: Record<string, { roots: number[]; rel: number; peak: number; wet?
   accordion: { roots: span(48, 90), rel: 0.08, peak: 0.35, wet: 0.2, loop: [1, 2.5], soft: false }, // a bandoneon-like tango accordion, FluidR3 (CC BY 3.0)
 };
 const WORDS = ["hey", "ha", "woo", "yeah"]; // the shouts, files shout/<word> (Freesound, CC0)
-const KITS = ["drums", "brushes", "rock", "edm"], CYMBAL: Record<number, string> = { 49: "cymbals/49", 57: "cymbals/49", 52: "cymbals/52", 55: "cymbals/55", 51: "ride/51", 59: "ride/51", 53: "ride/53" }; // every kit shares the sampled cymbals: crash (49, 57), china (52), splash (55), ride bow (51, 59) and bell (53), each mf and soft (-p)
+const KITS = ["drums", "brushes", "rock", "edm", "chipkit"], CYMBAL: Record<number, string> = { 49: "cymbals/49", 57: "cymbals/49", 52: "cymbals/52", 55: "cymbals/55", 51: "ride/51", 59: "ride/51", 53: "ride/53" }; // every kit shares the sampled cymbals: crash (49, 57), china (52), splash (55), ride bow (51, 59) and bell (53), each mf and soft (-p)
 const RATE = 44100; // the sample files' rate: the live context and the export both run at it, so one decode of each file serves both (an AudioBuffer works in any context)
 const BY_PLUGIN: Record<string, string> = { script: "triangle", "llm.agent": "saw", harness: "square" };
 
@@ -207,6 +207,13 @@ const drift = (r: Rig, rate: number, t: number) => {
   const o = osc(r, "sine", rate), i = Math.round(rate * t * 16) % 16, ph = (i * Math.PI) / 8; let w = waves.get(r.c); if (!w) waves.set(r.c, (w = []));
   o.setPeriodicWave((w[i] ??= r.c.createPeriodicWave([0, Math.sin(ph)], [0, Math.cos(ph)]))); return o;
 };
+/** the NES pulse channel: a pulse wave high for `duty` of each cycle (DC removed, 256 harmonics, which the browser band-limits per pitch), shared per context and duty like the drifts */
+const pulses = new WeakMap<BaseAudioContext, Record<number, PeriodicWave>>();
+const pulse = (r: Rig, f: number, duty: number) => {
+  const o = osc(r, "square", f); let m = pulses.get(r.c); if (!m) pulses.set(r.c, (m = {}));
+  const n = Array.from({ length: 257 }, (_, i) => i), w = (m[duty] ??= r.c.createPeriodicWave(n.map((i) => (i ? Math.sin(2 * Math.PI * i * duty) / (Math.PI * i) : 0)), n.map((i) => (i ? (1 - Math.cos(2 * Math.PI * i * duty)) / (Math.PI * i) : 0))));
+  o.setPeriodicWave(w); return chain([o], o);
+};
 const SUSTAIN: Record<string, Sus> = {
   triangle: { make: (r, f) => { const o = osc(r, "triangle", f); return chain([o], o); }, peak: 0.16, hold: 0.07, a: 0.02, rel: 0.45 },
   sine: { make: (r, f) => { const o = osc(r, "sine", f); return chain([o], o); }, peak: 0.18, hold: 0.12, a: 0.02, rel: 0.4 },
@@ -252,6 +259,10 @@ const SUSTAIN: Record<string, Sus> = {
     },
     peak: 0.05, hold: 0.04, a: 0.006, rel: 0.08, wet: 0.2,
   },
+  // raw NES pulses, unfiltered and dry, flat while held and cut short at the end: 12.5% (thin, nasal), 25% (the classic lead), 50% (a raw square, hollow)
+  pulse12: { make: (r, f) => pulse(r, f, 0.125), peak: 0.11, hold: 0.11, a: 0.002, rel: 0.03 },
+  pulse25: { make: (r, f) => pulse(r, f, 0.25), peak: 0.08, hold: 0.08, a: 0.002, rel: 0.03 },
+  pulse50: { make: (r, f) => pulse(r, f, 0.5), peak: 0.05, hold: 0.05, a: 0.002, rel: 0.03 },
   // clean electric guitar: the string through a highpass (DC) and a lowpass (tone), mixed with a chorus (a 6 ms delay swept by a slow LFO)
   eguitar: {
     make: (r, f, t, vel, p) => {
@@ -594,9 +605,36 @@ const TOMS: Record<number, number> = { 41: 82, 43: 102, 45: 125, 47: 152, 48: 18
 /** General MIDI-ish kit: 35/36 kick, 37 side stick, 38/40 snare, 39 clap, 41-50 toms, 42/44 closed hat, 46 open hat, 49/57 crash, 52 china, 51/59 ride bow, 53 ride bell, 55 splash,
  *  54 tambourine, 56 cowbell, 70 maracas, 75 claves; anything else is a rim click. `brushes` is a soft round kick, 38 a slap, and 40 a swirl that swells
  *  in and lasts until released (the returned voice); `rock` is a lower, punchier kick that doesn't duck the pump, and a snare with body and a long bright tail; `edm` is a deep kick
- *  and hats that reach down to 2.5 kHz; the rest is shared. A closed hat (42/44) chokes the open hat (46) before it. */
+ *  and hats that reach down to 2.5 kHz; `chipkit` is 8-bit (see chipDrum); the rest is shared. A closed hat (42/44) chokes the open hat (46) before it. */
 const openHat = new WeakMap<BaseAudioContext, GainNode>(); // the last open hat's gain per context (a note's rig is a copy, so not on the rig)
+/** the NES noise channel: its 15-bit LFSR (long mode), one bit per tick at 8.86 kHz (period 202 of the 1.79 MHz clock), held between ticks, which puts nulls at 8.86 and 17.7 kHz. One second per context; every hit starts at its top, like a sample */
+const nesNoise = new WeakMap<BaseAudioContext, AudioBuffer>();
+function nes(c: BaseAudioContext) {
+  let b = nesNoise.get(c); if (b) return b;
+  b = c.createBuffer(1, c.sampleRate, c.sampleRate); const d = b.getChannelData(0); let reg = 1, next = 0;
+  for (let i = 0; i < d.length; i++) { while (i >= next) { reg = (reg >> 1) | (((reg ^ (reg >> 1)) & 1) << 14); next += c.sampleRate / 8860; } d[i] = reg & 1 ? 1 : -1; }
+  nesNoise.set(c, b); return b;
+}
+/** `chipkit`: 8-bit drums. Noise through a highpass, gated: full level for `hold` s, then gone by `end` (S.O.R.e's clap: 1 kHz, 90 ms, 140 ms; its hats 3 kHz, ~50 ms). The kick is a triangle that drops 180 → 45 Hz */
+function chipDrum(r: Rig, key: number, t: number, lvl: number, ch: string) {
+  const gate = (hp: number, peak: number, hold: number, end: number) => {
+    const s = r.c.createBufferSource(), f = filt(r, "highpass", hp), g = gain(r, 0); s.buffer = nes(r.c);
+    g.gain.setValueAtTime(peak * lvl, t); g.gain.setValueAtTime(peak * lvl, t + hold); g.gain.exponentialRampToValueAtTime(0.0001, t + end);
+    [s, f, g, r.out].reduce((x: AudioNode, y: AudioNode) => (x.connect(y), y)); s.start(t); s.stop(t + end + 0.01); return g;
+  }, drop = (f0: number, f1: number, peak: number, hold: number, end: number) => {
+    const o = osc(r, "triangle", f0), g = gain(r, 0); o.frequency.setValueAtTime(f0, t); o.frequency.exponentialRampToValueAtTime(f1, t + end * 0.6);
+    g.gain.setValueAtTime(peak * lvl, t); g.gain.setValueAtTime(peak * lvl, t + hold); g.gain.exponentialRampToValueAtTime(0.0001, t + end); o.connect(g); g.connect(r.out); o.start(t); o.stop(t + end + 0.01);
+  };
+  if (key === 35 || key === 36) { drop(180, 45, 0.8, 0.06, 0.16); gate(2000, 0.12, 0.004, 0.012); duckAt(r, t, ch, "chipkit"); }
+  else if (key === 38 || key === 40) { gate(600, 0.07, 0.05, 0.2); drop(220, 110, 0.11, 0.03, 0.1); }
+  else if (key === 39) gate(1000, 0.06, 0.09, 0.14);
+  else if (key === 42 || key === 44) { const o = openHat.get(r.c); if (o) { release({ g: o, oscs: [], rel: 0.02 }, t, t); openHat.delete(r.c); } gate(3000, 0.12, 0.03, 0.05); }
+  else if (key === 46) openHat.set(r.c, gate(3000, 0.1, 0.12, 0.25));
+  else return false;
+  return true;
+}
 function drum(r: Rig, key: number, t: number, lvl: number, vel = 0.5, kit = "drums", ch = "") {
+  if (kit === "chipkit" && chipDrum(r, key, t, lvl, ch)) return null;
   const soft = kit === "brushes", rock = kit === "rock", edm = kit === "edm", n = (f: BiquadFilterNode | BiquadFilterNode[], peak: number, dur: number, at = t, wet = 0, a = 0.001) => {
     const s = r.c.createBufferSource(), g = hit(r, peak * lvl, at, dur, a); s.buffer = r.noise; [s, ...[f].flat(), g, r.out].reduce((x: AudioNode, y: AudioNode) => (x.connect(y), y)); if (wet) send(r, g, wet); s.start(at); s.stop(at + dur + 0.02); return g;
   }, bright = () => { const p = filt(r, "peaking", 5000, 0.8); p.gain.value = 5; return [filt(r, "highpass", 2500), p, filt(r, "lowpass", 13000)]; }, // edm hats: 2.5-13 kHz, most at 3-8 kHz

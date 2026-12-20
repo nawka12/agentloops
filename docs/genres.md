@@ -75,13 +75,14 @@ Sections: Pop and mainstream · Electronic · Japanese pop and rock · Band and 
 
 ## Electronic
 
-- **Kawaii bass / future bass** (150–170 BPM; `supersaw`, `growl` or `sub`, `chop`, `pluck`, `bell`, `chip`, `pizz`, `drums`):
+- **Kawaii bass / future bass** (150–170 BPM; `supersaw`, `growl` or `sub`, `chop`, `pluck`, `bell`, `pulse25`, `pulse50`, `pizz`, `drums`):
   - Progressions (in C): the royal road IV–V–iii–vi (Fmaj9 → G6 → Em7 → Am9); vi–IV–I–V (Am7 → Fmaj7 → C → G); IVmaj7–III7–vi7–v7–I7 (Fmaj7 → E7 → Am7 → Gm7 → C7); I–V–vi–IV with a borrowed iv (F → Fm) closing the chorus.
   - Future-bass chord stabs in a 3-3-2 rhythm (steps 1, 4, 7, then a held 9), with the bass on the roots an octave or two below.
   - Half-time drums: kick on 1 and on the "and" of 3, snare and clap on beat 3, hats on 8ths.
   - `growl` in the drop with a vowel text per note ("wow", "yoi", "wah"); `sub` under the verses.
   - `chop` in the drop or between sung lines: 8ths and 16ths of syllables ("nya", "ya", "uu") that answer the melody.
   - A pentatonic hook in keys 72–96 that answers itself every bar, or a `pizz` ostinato for a cute verse.
+  - 8-bit color: `pulse25` 16th runs up the chord (keys 60–80, `len` 20, dry) between sung lines; `pulse50` short notes doubling the verse melody; an intro over `chipkit` claps (39) on 2 and 4 and its hats (42, `gain` 0.45) on the off-beat 8ths; end an intro phrase on a `pulse25` note (`len` 96) that dives an octave, `bend` [[0,0],[24,0],[72,-12]]. `mix.delay` 0.2 adds space without blurring it.
   - Builds: a snare roll from quarters to 8ths to 16ths to 32nds, a `noise` riser, then a beat of silence before the drop.
 - **House / EDM** (120–130 BPM; `edm` kit, `supersaw`, `sub`, `piano`, `pluck`, `chop`, `noise`):
   - Progressions (in C): vi–IV–I–V (Am7 → Fmaj7 → C → G); I–V–vi–IV (C → G → Am → F); ii7–V7–Imaj7 for deep house (Dm9 → G13 → Cmaj9); i–iv–VI–V for a darker big room (Am → Dm → F → E).
@@ -133,11 +134,11 @@ Sections: Pop and mainstream · Electronic · Japanese pop and rock · Band and 
   - The big snare: 38 and 39 on a channel of their own with `mix.reverb` 0.6 and `mix.comp`, loudest in the kit. There is no gate, so leave a rest after it.
   - A `saw` or `pluck` 16th arpeggio (keys 60–84, `mix.delay` 0.3) over a held `pad`, `brass` stabs (keys 60–72) in the chorus.
   - Solo: `sax` (keys 55–76), or a `saw` lead with scoops `bend` [[0,-2],[24,0]].
-- **Chiptune** (130–180 BPM; `chip`, `square`, `triangle`, `drums`, `noise`):
+- **Chiptune** (130–180 BPM; `pulse25`, `pulse12`, `pulse50`, `chip`, `triangle`, `chipkit`, `noise`):
   - Progressions (in C): I–V–vi–IV (C → G → Am → F); the boss-battle i–VI–VII–i (Am → F → G → Am); the hero I–bVII–IV–I (C → Bb → F → C); ii–V–I (Dm → G → C). Repeat the whole loop up a whole step for the last pass.
-  - Chords are arpeggios: one voice cycles through the chord tones in fast 32nds (12 ticks) or 16ths (24), on `square` in keys 60–79.
-  - `triangle` bass: 8ths that jump an octave, keys 36–55. Lead on `chip`, keys 72–96, answered by a `square` a 3rd above.
-  - Drums: `drums` with only kick (36), snare (38) and closed hat (42), `mix.reverb` 0. Kick on 1 and 9 (every beat for a stage theme), snare on 5 and 13. `noise` is a riser, not a hat: use it for swells.
+  - Chords are arpeggios: one voice cycles through the chord tones in fast 32nds (12 ticks) or 16ths (24), on `pulse12` in keys 60–79.
+  - `triangle` bass: 8ths that jump an octave, keys 36–55. Lead on `pulse25` (or `chip` for a softer lead with vibrato), keys 72–96, answered by a `pulse50` a 3rd above.
+  - Drums: `chipkit` with only kick (36), snare (38) or clap (39), and closed hat (42, on its own channel at `gain` 0.45), `mix.reverb` 0. Kick on 1 and 9 (every beat for a stage theme), snare on 5 and 13, hats on the off-beat 8ths. `noise` is a riser, not a hat: use it for swells.
   - A laser: a short note with `bend` [[0,12],[12,0]]. End a loop on the V chord.
 
 ## Japanese pop and rock
