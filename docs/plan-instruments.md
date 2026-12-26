@@ -320,6 +320,20 @@ From the song agent of いちごの日 (`agentloops-feedback.md` and `agentloops
 
 Not built: a loop for `sample`, a gate switch in the studio.
 
+### 20: chords (built 2026-12-26)
+
+Nearly every `song.gen.mjs` in ~/agl-song defines its own chord table and voicings, one wrote its own clash check, and the piano roll had nothing for chords.
+
+- [x] Pattern `chords` (a chart as text) and `follow` (channels that play it as chords, bass or arp, with a step rhythm), in `src/chords.ts`. Declarative rather than a tool that writes notes, because a generator script's rerun would drop those notes.
+- [x] `patNotes` in `src/project.ts` is the one place that lists a pattern's notes (steps, notes, follow); the plan, the score, its section counts and the stems' balance read it.
+- [x] `score_view`: a `CHORDS` line, and `CLASHES` for held notes a semitone above a chord tone.
+- [x] Studio: the chord bar, chord names and lit chord tones in the piano roll, clash marks, "Turn into notes". The server works the chords out and sends them with the state. An `Instrument` preset, since every channel the studio added had a keymap.
+- [x] The piano roll's ruler stays in view when the roll scrolls.
+- [x] A song with no `llm.agent` channel shows no dollar amounts (`showUsd` in `ui/main.ts`): not in the top-bar meter, the agent buses or the Tracer. A cost above zero always shows, since a script can report one.
+- [x] A script's rerun keeps `chords` and `follow` changed in the studio.
+
+Not built: `vel` on `follow`, more than 4 voices, an arp direction, chord names on the Playlist.
+
 ### F (optional): demo songs
 
 A mellow piano piece or a jazz trio (piano, upright, brushes, sax), a J-rock song and a ballad, in `examples/` next to `kawaii-bass.alp.json`, so they show up in the studio Browser.

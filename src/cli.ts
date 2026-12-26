@@ -6,7 +6,7 @@ import { delimiter, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { harnessFiles, HARNESSES } from "./connect.ts";
-import { KITS, loadProject, patLen, pitchName, pos, sectionsOf, starter, STEP, tickPos, validate, type Err } from "./project.ts";
+import { harmony, KITS, loadProject, patLen, patNotes, pitchName, pos, sectionsOf, starter, STEP, tickPos, validate, type Err } from "./project.ts";
 import { findStudio, loggedRender } from "./sync.ts";
 
 const USAGE = `usage:
@@ -37,10 +37,11 @@ function density(p: any, a: any): string[] {
   const rows = secs.map((s) => {
     const parts = new Set<string>(); let perBar = 0;
     for (const id of s.patterns) {
-      const pat = pats.find((x) => x.id === id);
-      for (const [ch, v] of [...Object.entries<any[]>(pat.steps ?? {}), ...Object.entries<any[]>(pat.notes ?? {})]) {
-        const k = pat.steps?.[ch] === v ? v.filter(Boolean).length : v.length, c = chs.find((x) => x.id === ch);
-        if (!k || !c || c.mute || (soloed && !c.solo)) continue; // what the user hears: a muted guide melody doesn't count
+      const pat = pats.find((x) => x.id === id), per = new Map<string, number>();
+      for (const n of patNotes(pat)) per.set(n.ch, (per.get(n.ch) ?? 0) + 1);
+      for (const [ch, k] of per) {
+        const c = chs.find((x) => x.id === ch);
+        if (!c || c.mute || (soloed && !c.solo)) continue; // what the user hears: a muted guide melody doesn't count
         perBar += k * 384 / patLen(pat); parts.add(ch);
       }
     }
@@ -87,8 +88,8 @@ export function score(p: any, onlyPattern?: string): string {
     out.push(`PATTERN ${pat.name ?? pat.id} · ${n} steps` + (pat.loop ? ` ⟳${pat.loop.until ? ` until ${pat.loop.until}` : ""}${pat.loop.max ? `, max ${pat.loop.max}` : ""}` : ""));
     const rows = new Map<string, { starts: number[]; keys: Set<number> }>();
     const row = (ch: string) => rows.get(ch) ?? (rows.set(ch, { starts: [], keys: new Set() }), rows.get(ch)!);
-    for (const [ch, steps] of Object.entries<number[]>(pat.steps ?? {})) steps.forEach((s, i) => { if (s) { row(ch).starts.push(i); row(ch).keys.add(60); } });
-    for (const [ch, ns] of Object.entries<any[]>(pat.notes ?? {})) for (const x of ns) { row(ch).starts.push(Math.floor((pos(x.start) ?? 0) / STEP)); row(ch).keys.add(x.key ?? 60); }
+    for (const x of patNotes(pat)) { row(x.ch).starts.push(Math.floor((x.start ?? 0) / STEP)); row(x.ch).keys.add(x.key); }
+    if (pat.chords != null) out.push(`  CHORDS  ${pat.chords}`);
     const lines = [...rows].map(([ch, r]) => {
       const c = channels.find((x: any) => x.id === ch);
       const ins = (c?.inputs ?? []).map((i: any) => i.bus).join(",");
@@ -99,10 +100,12 @@ export function score(p: any, onlyPattern?: string): string {
       const keys = c && !c.keymap?.length ? [...r.keys].sort((x, y) => x - y).map((k) => KITS.includes(c.sound) ? k : pitchName(k)).join(" ") // an instrument channel: the keys it plays
         : (c?.keymap ?? []).filter((k: any) => r.keys.has(k.key)).map((k: any) =>
         k.schema?.properties ? `${k.name} {${Object.keys(k.schema.properties).join(", ")}}` : k.name).join(" | ");
-      return [`${chName(ch)}${ins ? ` ← ${ins}` : ""} → ${c?.output ?? "master"}`, grid, keys];
+      return [`${chName(ch)}${ins ? ` ← ${ins}` : ""} → ${c?.output ?? "master"}`, grid, keys + (pat.follow?.[ch] ? ` (follows the chords: ${pat.follow[ch].part ?? "chords"})` : "")];
     });
     const w = Math.max(0, ...lines.map((l) => l[0].length));
     for (const [a, g, k] of lines) out.push(`  ${a.padEnd(w)}  ${g}   ${k}`);
+    const bad = harmony(p, pat)?.clashes ?? [];
+    if (bad.length) out.push("  CLASHES  held notes a semitone above a chord tone", ...bad.slice(0, 12).map((c) => `    ${chName(c.ch)}  ${tickPos(c.at)}  ${pitchName(c.key)} over ${c.chord} (its ${pitchName(c.tone)})`), ...(bad.length > 12 ? [`    and ${bad.length - 12} more`] : []));
   }
   out.push("MIXER");
   const buses = [...(p.mixer?.buses ?? []), { id: "master", ...(p.mixer?.master ?? {}), sends: [] }];

@@ -464,12 +464,13 @@ function fileOf(kind: string, key: number, vel: number, text?: string, samples?:
 }
 let want = new Set<string>();
 /** Live: the project's sample files, from every note of every pattern (a step note is key 60, an unset vel 0.5). Loads now, or once Play unlocks the audio. */
-export function preload(p: any, urls: Record<string, Samples> = {}) {
+export function preload(p: any, urls: Record<string, Samples> = {}, harmony: Record<string, any> = {}) {
   const kind = new Map<string, string>((p?.channels ?? []).map((c: any) => [c.id, kindOf(c.generator?.plugin ?? "script", c.sound)])), fs = new Set<string>();
   const add = (ch: string, key = 60, vel = 0.5, text?: string) => { const f = fileOf(kind.get(ch) ?? "", key, vel, text, urls[ch]); if (f) fs.add(f); };
   for (const pat of p?.patterns ?? []) {
     for (const [ch, steps] of Object.entries<any>(pat.steps ?? {})) if (steps.some(Boolean)) add(ch);
     for (const [ch, ns] of Object.entries<any>(pat.notes ?? {})) for (const n of ns) add(ch, n.key, n.vel, n.text);
+    for (const [ch, ns] of Object.entries<any>(harmony[pat.id]?.follow ?? {})) for (const n of ns) add(ch, n.key);
   }
   want = fs; if (ac) loadSamples(ac, want);
 }

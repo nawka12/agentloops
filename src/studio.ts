@@ -10,7 +10,7 @@ import { score } from "./cli.ts";
 import { harnessFiles, HARNESSES } from "./connect.ts";
 import { exporter, MAX_WAV, wavSeconds } from "./export.ts";
 import { applyPatch, check, createHost, PLUGINS, RANK } from "./host.ts";
-import { AUDIO_TYPES, badSamplePath, compile, starter } from "./project.ts";
+import { AUDIO_TYPES, badSamplePath, compile, harmony, starter } from "./project.ts";
 import { appendEvent, eventsFile, studioFile, writeJson } from "./sync.ts";
 import { openTakes } from "./takes.ts";
 
@@ -52,6 +52,8 @@ export async function studio(o: { file: string; port?: number; onClosed?: () => 
     const real = songFile(f), st = real && statSync(real);
     return [k, `/api/file/${String(f).split("/").map(encodeURIComponent).join("/")}?v=${st ? `${st.mtimeMs}-${st.size}` : "missing"}`];
   }))]));
+  /** the chords, following notes and clashes of each pattern that has chords, by pattern id: the page draws them, so the chord logic stays here */
+  const harmonies = (p: any) => { try { return Object.fromEntries((p.patterns ?? []).flatMap((x: any) => { const h = harmony(p, x); return h ? [[x.id, h]] : []; })); } catch { return {}; } }; // a half-built song
   const withTakes = <T>(fn: (t: ReturnType<typeof openTakes>) => T): T => { const t = openTakes(dir); try { return fn(t); } finally { t.close(); } };
 
   const readEvents = (from: number) => {
@@ -69,7 +71,7 @@ export async function studio(o: { file: string; port?: number; onClosed?: () => 
     // ponytail: the latest take's frames (capped at 500) ride along with every state push; page them if takes get big
     const { takes, latest } = withTakes((t) => { const takes = t.list(10) as any[], g = takes[0] && t.get(takes[0].id); return { takes, latest: g && { ...g, frames: t.frames(takes[0].id).slice(-500) } }; });
     let sc = ""; try { sc = score(s.p); } catch (e: any) { sc = `cannot draw the score yet: ${e.message}`; }
-    return { file: basename(s.file), project: s.p, errors: check(s.p), score: sc, takes, latest, running: playing(), loop: loopInfo, sampleUrls: sampleUrls(s.p) };
+    return { file: basename(s.file), project: s.p, errors: check(s.p), score: sc, takes, latest, running: playing(), loop: loopInfo, sampleUrls: sampleUrls(s.p), harmony: harmonies(s.p) };
   };
   const playing = () => !!loop || [...host.runs.values()].some((r) => r.status === "running");
   // PAT Play loops until Stop, like FL: each repeat is a fresh paced run of the *current* project (edits land on the next repeat), cached voices replay free.

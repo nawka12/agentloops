@@ -100,6 +100,8 @@ export async function post(path: string, body: any = {}) {
 }
 /** Every studio edit: one JSON Patch, one undo step, source "studio". */
 export const patch = (ops: any[], summary: string, extra: object = {}): Promise<boolean> => (ops.length ? post("/api/patch", { ops, summary, ...extra }) : Promise.resolve(false));
+/** whether to show a dollar amount: only llm.agent channels cost money, so a song without one hides its zeros. A script may report a cost of its own; that always shows */
+export const showUsd = (usd = 0) => usd > 0 || (S.project?.channels ?? []).some((c: any) => c.generator?.plugin === "llm.agent");
 /** the PAT loop's spend cap: set by clicking the cost meter, else 3 x the run budget, else $1 (the server applies the same default) */
 export const loopCap = () => S.capUsd ?? (S.project?.budgets?.runUsd > 0 ? S.project.budgets.runUsd * 3 : 1);
 let warned = (() => { try { return sessionStorage.getItem("agentloops.loop.warned") === "1"; } catch { return false; } })();
@@ -219,9 +221,9 @@ function tryFlash() {
 export const fl = (id: string) => (S.flash.has(id) ? " flash" : "");
 function setState(st: any, live: boolean) {
   const ids = live ? diff(S.project, st.project) : new Set<string>();
-  Object.assign(S, { project: st.project, errors: st.errors, takes: st.takes, latest: st.latest, file: st.file, serverPlaying: st.running, loop: st.loop ?? null, sampleUrls: st.sampleUrls });
+  Object.assign(S, { project: st.project, errors: st.errors, takes: st.takes, latest: st.latest, file: st.file, serverPlaying: st.running, loop: st.loop ?? null, sampleUrls: st.sampleUrls, harmony: st.harmony ?? {} });
   hush(audible); // a mute or solo edit silences (or restores) a sample that is already playing
-  preload(st.project, st.sampleUrls); // the sample files the song plays start downloading when it opens or changes
+  preload(st.project, st.sampleUrls, st.harmony); // the sample files the song plays start downloading when it opens or changes
   songMix(st.project?.mix);
   if (S.bpm != null && S.bpm === st.project?.clock?.bpm) S.bpm = null; // the tempo edit landed
   if (S.pattern && !curPattern()?.id) S.pattern = null;
@@ -241,7 +243,7 @@ function defaultWins() {
   const rh = 94 + 30 * Math.min(8, chs.length || 3), keys = Math.max(3, ...chs.map((c) => c.keymap?.length || 24)), py = 200 + rh;
   return {
     playlist: { open: true }, rack: { x: 124, y: 186, w: Math.min(700, W - mw - 150), h: rh, open: true, z: 3 },
-    piano: { x: 124, y: py, w: Math.min(1000, W - mw - 150), h: Math.max(160, Math.min(H - 236 - py, 70 + 34 * Math.min(12, keys))), open: true, z: 2 },
+    piano: { x: 124, y: py, w: Math.min(1000, W - mw - 150), h: Math.max(216, Math.min(H - 180 - py, 126 + 34 * Math.min(12, keys))), open: true, z: 2 },
     mixer: { x: 12, y: H - 346, w: Math.min(W - mw - 36, Math.max(640, 40 + 126 * ((S.project?.mixer?.buses?.length ?? 0) + 1))), h: 338, open: true, z: 4 }, monitor: { x: W - mw - 12, y: 8, w: mw, h: H - 16, open: true, z: 5 },
     tracer: { x: 160, y: 120, w: Math.min(980, W - 320), h: 420, open: false, z: 1 }, browser: { x: 0, y: 0, w: 250, h: H, open: false, z: 6 },
   } as Record<string, any>;
@@ -359,12 +361,12 @@ function Toolbar() {
     </div>
     ${S.mode === "pat" ? (() => {
       const lp = S.loop, cap = lp?.running ? lp.capUsd : loopCap(), spent = lp ? lp.spentUsd + (lp.running && r.running ? r.cost : 0) : 0, lpct = Math.min(100, (spent / cap) * 100);
-      return html`<button class="cpu loopcap" role="meter" aria-label="This loop's spend against its cap" aria-valuenow=${spent} aria-valuemin="0" aria-valuemax=${cap}
+      return showUsd(spent) && html`<button class="cpu loopcap" role="meter" aria-label="This loop's spend against its cap" aria-valuenow=${spent} aria-valuemin="0" aria-valuemax=${cap}
         onClick=${() => { const v = prompt("Spend cap for a PAT loop, in dollars: the loop stops when its repeats together reach it", cap.toFixed(2)); if (v != null && +v > 0) { S.capUsd = +v; paint(); } }}
         data-hint=${`This loop: $${spent.toFixed(4)} of its $${cap.toFixed(2)} spend cap, over every repeat (this repeat: $${r.cost.toFixed(4)} of the $${budget ?? "—"} run budget). Click to change the cap.`}>
         <span class="bars">${Array.from({ length: 10 }, (_, i) => html`<i class=${i * 10 < lpct ? (i >= 8 ? "hot" : "lit") : ""}></i>`)}</span>
         <span class="num"><small>this loop</small> $${spent.toFixed(2)}<small>/ $${cap.toFixed(2)}</small></span></button>`;
-    })() : html`<div class="cpu" role="meter" aria-label="Run cost against budget" aria-valuenow=${r.cost} aria-valuemin="0" aria-valuemax=${budget ?? 0}
+    })() : showUsd(r.cost) && html`<div class="cpu" role="meter" aria-label="Run cost against budget" aria-valuenow=${r.cost} aria-valuemin="0" aria-valuemax=${budget ?? 0}
       data-hint=${`Cost of the ${r.running ? "current" : "last"} run: $${r.cost.toFixed(4)} of the $${budget ?? "—"} run budget`}>
       <span class="bars">${Array.from({ length: 10 }, (_, i) => html`<i class=${i * 10 < pct ? (i >= 8 ? "hot" : "lit") : ""}></i>`)}</span>
       <span class="num">$${r.cost.toFixed(2)}<small>/ ${budget != null ? `$${Number(budget).toFixed(2)}` : "—"}</small></span></div>`}
@@ -450,6 +452,7 @@ function points(r: Run) {
     if (!pat) return;
     for (const st of Object.values<number[]>(pat.steps ?? {})) st.forEach((v, i) => v && i * STEP < len && ps.push(s + i * STEP));
     for (const ns of Object.values<any[]>(pat.notes ?? {})) for (const n of ns) if (pos(n.start) < len) ps.push(s + pos(n.start));
+    for (const ns of Object.values<any[]>(S.harmony?.[pat.id]?.follow ?? {})) for (const n of ns) if (n.start < len) ps.push(s + n.start);
     ps.push(s + len);
   };
   if (r.pattern) { const pat = (S.project.patterns ?? []).find((p: any) => p.id === r.pattern); add(pat, 0, patLen(pat)); }

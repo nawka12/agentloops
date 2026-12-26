@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
+import { chart, clash, followNotes, PARTS } from "./chords.ts";
 import { checkExpr } from "./expr.ts";
 import { AsyncFunction } from "./generators.ts";
 
@@ -62,7 +63,7 @@ export function badSamplePath(f: any) {
   if (f.split("/").some((x) => x === "" || x === "." || x === "..")) return 'must stay inside the song\'s folder (no "..", ".", or empty parts)';
   if (!(f.slice(f.lastIndexOf(".")).toLowerCase() in AUDIO_TYPES)) return `must end in ${Object.keys(AUDIO_TYPES).join(", ")}`;
 }
-export const KITS = ["drums", "brushes", "rock", "edm", "chipkit"], MASTERS = ["limiter", "compressor", "none"]; // the drum kits (their kick ducks), and the song's master stages (ui/sound.ts master())
+export const KITS = ["drums", "brushes", "rock", "edm", "chipkit"], UNPITCHED = [...KITS, "noise", "shout", "sample"], MASTERS = ["limiter", "compressor", "none"]; // the drum kits (their kick ducks), and the song's master stages (ui/sound.ts master())
 const ptr = (...parts: (string | number)[]) =>
   parts.map((x) => "/" + String(x).replace(/~/g, "~0").replace(/\//g, "~1")).join("");
 
@@ -268,6 +269,18 @@ export function validate(p: any): Err[] {
       if (!Array.isArray(steps) || steps.some((s) => s !== 0 && s !== 1)) err(at("steps", ch), "steps must be an array of 0/1", "e.g. [1,0,0,0, 1,0,0,0]");
       else if (!hasKey(ch, 60)) err(at("steps", ch), `Step notes use key 60 but channel '${ch}' has no instruction for it`, `Add {"key": 60, ...} to the keymap of '${ch}', or leave the keymap out (an instrument channel plays any key)`);
     }
+    if (pat.chords != null) try { chart(pat.chords, patLen(pat)); }
+    catch (e: any) { err(at("chords"), e.message, `Separate bars with | and chords in a bar with spaces (1, 2, 4, 8 or 16 of them), e.g. "Dm7 | Bbmaj7 | Gm7 | C7sus4 A7". N.C. is no chord. A chart shorter than the pattern repeats`); }
+    for (const [ch, f] of Object.entries<any>(pat.follow ?? {})) {
+      const c = chById.get(ch), fp = (...k: string[]) => at("follow", ch, ...k);
+      if (!c) { err(fp(), `Unknown channel '${ch}'`, `Use one of: ${[...chById.keys()].join(", ")}`); continue; }
+      if (!f || typeof f !== "object" || Array.isArray(f)) { err(fp(), "A following channel needs an object", 'Use {} for held chords, or e.g. {"part": "bass", "rhythm": "x---x---x---x---"}'); continue; }
+      if (pat.chords == null) err(fp(), `Channel '${ch}' follows chords the pattern does not have`, 'Add "chords" to the pattern, e.g. "Dm7 | Bbmaj7 | Gm7 | A7"');
+      if (c.keymap?.length || UNPITCHED.includes(c.sound)) err(fp(), `Channel '${ch}' can't follow chords: ${c.keymap?.length ? "it has a keymap" : `${c.sound} has no pitch`}`, "Use an instrument channel (no keymap) with a pitched sound");
+      if (f.part != null && !Object.hasOwn(PARTS, f.part)) err(fp("part"), `Unknown part ${JSON.stringify(f.part)}`, `Use one of: ${Object.keys(PARTS).join(", ")}`);
+      if (f.rhythm != null && !(typeof f.rhythm === "string" && /^[-x.\s|]*x[-x.\s|]*$/.test(f.rhythm))) err(fp("rhythm"), `Bad rhythm ${JSON.stringify(f.rhythm)}`, 'One character per 16th step: x plays, - holds, . rests, e.g. "x--x--x-........"');
+      if (f.around != null && !(Number.isInteger(f.around) && f.around >= 24 && f.around <= 96)) err(fp("around"), `Bad key ${JSON.stringify(f.around)}`, "Use a key from 24 to 96, e.g. 60");
+    }
     for (const [ch, notes] of Object.entries<any>(pat.notes ?? {})) {
       if (!chById.has(ch)) { err(at("notes", ch), `Unknown channel '${ch}'`, `Use one of: ${[...chById.keys()].join(", ")}`); continue; }
       (notes as any[]).forEach((n, j) => {
@@ -329,6 +342,26 @@ export function validate(p: any): Err[] {
 
 /** ticks as "bar:step" or "bar:step:tick" (the reverse of pos()) */
 export const tickPos = (t: number) => { const r = t % BAR, s = `${Math.floor(t / BAR) + 1}:${String(Math.floor(r / STEP) + 1).padStart(2, "0")}`; return r % STEP ? `${s}:${r % STEP}` : s; };
+const spansOf = (pat: any) => { try { return pat?.chords == null ? [] : chart(pat.chords, patLen(pat)); } catch { return []; } }; // a chart that can't be read is a validation error, not a crash
+/** Every note a pattern plays, `start` in ticks from its start: its steps (key 60), its notes, and the channels that follow its chords */
+export function patNotes(pat: any): any[] {
+  const base = { vel: 0.5, pan: 0, fine: 0, text: "", slide: false, len: STEP, key: 60 }, out: any[] = [], spans = spansOf(pat);
+  for (const [ch, steps] of Object.entries<number[]>(pat.steps ?? {})) steps.forEach((s, i) => s && out.push({ ...base, ch, start: i * STEP }));
+  for (const [ch, ns] of Object.entries<any[]>(pat.notes ?? {})) for (const n of ns) out.push({ ...base, ...n, ch, start: pos(n.start) });
+  for (const [ch, f] of Object.entries<any>(pat.follow ?? {})) for (const n of followNotes(spans, f, patLen(pat))) out.push({ ...base, ...n, ch });
+  return out;
+}
+/** What a pattern's chords mean, for the studio and the score: the chords with positions, the notes its following channels play, and the held notes that clash ({ch, j: index in its notes, key, at, chord, tone}). null without chords. */
+export function harmony(p: any, pat: any) {
+  const spans = spansOf(pat);
+  if (!spans.length) return null;
+  const pitched = (id: string) => { const c = (p.channels ?? []).find((x: any) => x.id === id); return c && (!c.keymap?.length || c.sound) && !UNPITCHED.includes(c.sound); }; // a keymap with no sound: its keys are instructions
+  return { spans, follow: Object.fromEntries(Object.entries<any>(pat.follow ?? {}).map(([ch, f]) => [ch, followNotes(spans, f, patLen(pat))])),
+    clashes: Object.entries<any[]>(pat.notes ?? {}).filter(([ch]) => pitched(ch)).flatMap(([ch, ns]) => ns.flatMap((n, j) => {
+      const key = n.key ?? 60, c = clash(spans, { start: pos(n.start) ?? 0, len: n.len ?? STEP, key });
+      return c ? [{ ch, j, key, ...c }] : [];
+    })) };
+}
 /** Compile the chosen arrangement (or one pattern) into a plan: clips with absolute-tick notes. */
 export function compile(p: any, opts: { arrangement?: string; pattern?: string }) {
   const chIdx = new Map<string, number>((p.channels ?? []).map((c: any, i: number) => [c.id, i]));
@@ -347,11 +380,7 @@ export function compile(p: any, opts: { arrangement?: string; pattern?: string }
     });
   }
   const clips = raw.sort((a, b) => a.start - b.start).map((c) => {
-    const notes: any[] = [];
-    for (const [ch, steps] of Object.entries<number[]>(c.pat.steps ?? {}))
-      steps.forEach((s, i) => s && notes.push({ ch, start: i * STEP, len: STEP, key: 60, vel: 0.5, pan: 0, fine: 0, text: "", slide: false }));
-    for (const [ch, ns] of Object.entries<any[]>(c.pat.notes ?? {}))
-      for (const n of ns) notes.push({ vel: 0.5, pan: 0, fine: 0, text: "", slide: false, len: STEP, key: 60, ...n, ch, start: pos(n.start)! });
+    const notes = patNotes(c.pat);
     // stable order: start, then channel order, then definition order (sort is stable)
     notes.sort((a, b) => a.start - b.start || chIdx.get(a.ch)! - chIdx.get(b.ch)!);
     for (const n of notes) { n.start += c.start; }

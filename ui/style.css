@@ -131,8 +131,15 @@ body.stalled .ph { background: var(--amber); box-shadow: 0 0 10px var(--amber); 
 
 /* ---- piano roll ---- */
 .pr { position: absolute; inset: 0; }
-.pr-scroll { position: absolute; inset: 0; overflow: auto; display: flex; }
-.pr-keys { flex: 0 0 118px; position: sticky; left: 0; z-index: 4; padding-top: 18px; background: #3a4248; border-right: 1px solid var(--edge); }
+.pr-bar { position: absolute; inset: 0 0 auto; height: 36px; display: flex; gap: 8px; align-items: center; padding: 0 8px; background: var(--win); border-bottom: 1px solid var(--edge); }
+.pr-bar .row { flex: 1; min-width: 0; display: flex; gap: 8px; align-items: center; } .pr-bar .row > span:first-child { color: var(--muted); font-size: 12px; }
+.pr-bar .fcell { flex: 1; min-width: 0; display: flex; gap: 8px; align-items: center; } .pr-bar .fld { flex: 1 1 120px; min-width: 0; } .pr-bar .ferr { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pr-bar button { flex: none; } .pr-bar button.on { color: var(--teal); }
+.pr-scroll { position: absolute; inset: 36px 0 0; overflow: auto; display: flex; align-items: flex-start; } .pr-keys, .pr-main { min-height: 100%; } /* as tall as the rows, so the ruler and the chords stay in view */
+.pr-chords { position: sticky; top: 18px; z-index: 2; height: 20px; background: #263033; border-bottom: 1px solid var(--edge); }
+.pr-chords span { position: absolute; inset: 0 auto; padding: 1px 5px; overflow: hidden; white-space: nowrap; font-weight: 700; color: var(--teal); border-left: 1px solid #4a535a; }
+.tones { position: absolute; inset: 0 auto; pointer-events: none; }
+.pr-keys { flex: 0 0 118px; position: sticky; left: 0; z-index: 4; padding-top: var(--top); background: #3a4248; border-right: 1px solid var(--edge); }
 .pkey { height: var(--row); display: flex; align-items: center; justify-content: space-between; padding: 0 8px; border-bottom: 1px solid #2a3035; background: linear-gradient(90deg, #e6eaec, #c6ccd0); color: #1d2226; }
 .pkey:nth-child(even), .pkey.blk { background: linear-gradient(90deg, #2c3338, #22282c); color: var(--text); }
 .pkey.wht { background: linear-gradient(90deg, #e6eaec, #c6ccd0); color: #1d2226; } /* an instrument channel's roll is a keyboard: shaded by key, not by row */
@@ -150,6 +157,7 @@ body.stalled .ph { background: var(--amber); box-shadow: 0 0 10px var(--amber); 
 .note .out { font-size: 10.5px; line-height: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; opacity: .82; }
 .note .tag { display: none; }
 .note.stepnote { opacity: .6; cursor: default; }
+.note.clash { outline: 2px dashed var(--red); outline-offset: -2px; } .note.clash .badge:first-of-type { background: #a5332a; }
 .note.sel { box-shadow: 0 0 0 2px #fff, 0 1px 2px #0008; }
 .note.lit { box-shadow: 0 0 0 2px #fff, 0 0 14px color-mix(in srgb, var(--c) 80%, white); animation: pulse .8s ease-in-out infinite; }
 body.stalled .note.lit .tag { display: block; position: absolute; right: 8px; top: 2px; font-size: 11px; font-weight: 700; background: #17130c; color: var(--amber); padding: 0 5px; border-radius: 2px; }

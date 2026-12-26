@@ -8,7 +8,7 @@ import { score } from "./cli.ts";
 import { saveAudio, wavSeconds, which } from "./export.ts";
 import { balance, bandDb, bandPower, measure } from "./loudness.ts";
 import { checkSchema } from "./mixer.ts";
-import { loadProject, pos, sectionsOf, starter, validate, type Err } from "./project.ts";
+import { loadProject, patNotes, pos, sectionsOf, starter, validate, type Err } from "./project.ts";
 import { appendEvent, loggedRender, refresh, writeJson } from "./sync.ts";
 import { openTakes } from "./takes.ts";
 
@@ -105,7 +105,7 @@ function setAt2(c: any, [k, k2]: string[], v: any) {
 /** three-way merge: where `old` (the project before a reload) differs from `base` (as the script last wrote it) and `fresh` (the reloaded file) still equals `base`, `fresh` takes `old`'s value. Returns what it kept, like "drums volume". */
 function keepMix(old: any, fresh: any, base: any): string[] {
   const kept: string[] = [], by = (p: any) => new Map(arr(p?.channels).map((c: any) => [c?.id, c]));
-  const o = by(old), b = by(base), by2 = (p: any) => new Map(arr(p?.arrangements).map((a: any) => [a?.id, a]));
+  const o = by(old), b = by(base), by2 = (p: any, list: string) => new Map(arr(p?.[list]).map((a: any) => [a?.id, a]));
   for (const c of arr(fresh.channels)) {
     if (!c || !o.has(c.id) || !b.has(c.id)) continue;
     for (const [path, label] of MIXED) {
@@ -113,12 +113,14 @@ function keepMix(old: any, fresh: any, base: any): string[] {
       if (!isDeepStrictEqual(ov, bv) && isDeepStrictEqual(getAt2(c, path), bv)) { setAt2(c, path, ov); kept.push(`${c.id} ${label}`); }
     }
   }
-  const oa = by2(old), ba = by2(base);
-  for (const a of arr(fresh.arrangements)) {
-    if (!a || !oa.has(a.id) || !ba.has(a.id)) continue;
-    const ov = oa.get(a.id).markers, bv = ba.get(a.id).markers;
-    // ponytail: a missing `markers` and an empty one count as equal (the sample song has `markers: []`)
-    if (!isDeepStrictEqual(ov ?? [], bv ?? []) && isDeepStrictEqual(a.markers ?? [], bv ?? [])) { if (ov === undefined) delete a.markers; else a.markers = ov; kept.push(`${a.id} markers`); }
+  for (const [list, field, none] of [["arrangements", "markers", []], ["patterns", "chords", null], ["patterns", "follow", {}]] as const) {
+    const oa = by2(old, list), ba = by2(base, list);
+    for (const a of arr(fresh[list])) {
+      if (!a || !oa.has(a.id) || !ba.has(a.id)) continue;
+      const ov = oa.get(a.id)[field], bv = ba.get(a.id)[field];
+      // ponytail: a missing field and an empty one count as equal (the sample song has `markers: []`)
+      if (!isDeepStrictEqual(ov ?? none, bv ?? none) && isDeepStrictEqual(a[field] ?? none, bv ?? none)) { if (ov === undefined) delete a[field]; else a[field] = ov; kept.push(`${a.id} ${field}`); }
+    }
   }
   return kept;
 }
@@ -127,7 +129,7 @@ function outline(p: any) {
   return {
     name: p.name, seed: p.seed, budgets: p.budgets, toolServers: Object.keys(p.tools ?? {}),
     channels: arr(p.channels).map((c) => ({ id: c.id, name: c.name, plugin: c.generator?.plugin, sound: c.sound, gain: c.gain, mute: c.mute, solo: c.solo, pan: c.mix?.pan, keys: arr(c.keymap).map((k: any) => `${k.key}:${k.name}`), inputs: arr(c.inputs).map((i: any) => i.bus), output: c.output ?? "master" })),
-    patterns: arr(p.patterns).map((x) => ({ id: x.id, lengthSteps: x.lengthSteps ?? 16, loop: x.loop, channels: [...Object.keys(x.steps ?? {}), ...Object.keys(x.notes ?? {})] })),
+    patterns: arr(p.patterns).map((x) => ({ id: x.id, lengthSteps: x.lengthSteps ?? 16, loop: x.loop, chords: x.chords, follow: x.follow, channels: [...Object.keys(x.steps ?? {}), ...Object.keys(x.notes ?? {})] })),
     arrangements: arr(p.arrangements).map((a) => ({ id: a.id, clips: arr(a.clips).map((c: any) => `${c.ref}@${c.start ?? 0}`), ...(arr(a.markers).length && { markers: arr(a.markers).map((m: any) => ({ at: m?.at, text: m?.text })) }) })),
     buses: [...arr(p.mixer?.buses), { id: "master", ...(p.mixer?.master ?? {}) }].map((b) => ({ id: b.id, slots: arr(b.slots).map((s: any) => s.plugin), sends: arr(b.sends).map((s: any) => `${s.to}:${s.mode}`) })),
   };
@@ -292,7 +294,7 @@ export function createHost(o: { file?: string; scope: keyof typeof RANK; budget?
       },
     },
     upsertTool("channel", "An instrument channel needs only {id, name, sound}: it plays any key and passes its note text on. An agent channel is {id, name, generator:{plugin, params}, keymap:[{key,name,template,schema?}], inputs:[{bus,window,select,as}], context, output, polyphony, retries, onFail}; keymap and generator are for agent channels."),
-    upsertTool("pattern", "A pattern is {id, name, lengthSteps, loop?:{max, until?}, steps?:{channel:[0|1,..]}, notes?:{channel:[{start,len,key,bend?,when?,pass?,slide?}]}}."),
+    upsertTool("pattern", "A pattern is {id, name, lengthSteps, loop?:{max, until?}, steps?:{channel:[0|1,..]}, notes?:{channel:[{start,len,key,bend?,when?,pass?,slide?}]}, chords?:'Dm7 | Bbmaj7 | Gm7 | C7sus4 A7' (bars split by |, repeats to fill the pattern), follow?:{channel:{part?:'chords'|'bass'|'arp', rhythm?:'x--x--x-........' (per 16th: x plays, - holds, . rests), around?:key}} (instrument channels that play the chords, no notes needed)}. With chords set, score_view lists held notes that clash with them."),
     upsertTool("bus", 'A bus is {id, name, slots:[{plugin, params}], sends:[{to, mode: all|final|sidechain}], join}. id "master" configures the implicit Master bus.'),
     upsertTool("arrangement", "An arrangement is {id, name, tracks:[{name}], clips:[{type:'pattern', ref, track, start, len?, loop?}]}."),
     {
@@ -329,7 +331,7 @@ export function createHost(o: { file?: string; scope: keyof typeof RANK; budget?
             const file = join(out, `${String(idx.get(ch)! + 1).padStart(2, "0")}-${ch.replace(/[^\w.-]+/g, "-")}.wav`);
             const l = measure(wav, spans), bp = bandPower(wav, spans, true);
             parts.push({ id: ch, spans: bp.spans.map((x, i) => l.spans[i].lufs === null ? null : x), lufs: l.spans.map((x) => x.lufs), frames: bp.frames, // silent in a span: null
-              plays: secs.map((x) => x.patterns.some((pid) => { const q = (s.p.patterns ?? []).find((y: any) => y.id === pid); return q?.notes?.[ch]?.length || q?.steps?.[ch]?.some(Boolean); })) }); // plays: a pattern there has notes (or steps) for it, not just a tail
+              plays: secs.map((x) => x.patterns.some((pid) => { const q = (s.p.patterns ?? []).find((y: any) => y.id === pid); return !!q && patNotes(q).some((n) => n.ch === ch); })) }); // plays: a pattern there has notes for it, not just a tail
             writeFileSync(file, wav); stems.push({ channel: ch, file, lufs: l.lufs, sections: l.spans.map((x) => x.lufs) }); seconds = wavSeconds(wav); c.progress(`stem ${stems.length}: ${ch}`);
           });
           if (mixed) throw new Error("the studio tab rendered the mix, not stems: it runs an older AgentLoops, so reload it and retry");

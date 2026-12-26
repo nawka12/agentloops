@@ -1,8 +1,8 @@
 // Playlist, Channel Rack, Piano Roll, Mixer, Tracer and Monitor, with FL's mouse grammar:
 // left-click draws or places, right-click deletes, drag moves, the right edge resizes, Shift+drag box-selects, the wheel turns knobs. One drag = one patch = one undo step.
 import { wdiff } from "./diff.ts";
-import { BAR, STEP, S, chColor, playing, chName, seek, curPattern, fl, html, noteKey, paint, patLen, pitchName, patch, pos, posStr, ptr, relTick, toggleWin, waitFor, waiting } from "./main.ts";
-import { SEND_MODES, addBus, addPreset, busMenu, busOf, cat, cloneChannel, deleteChannel, dragData, dropOk, insertProc, makeUnique, menu, moveSlot, newPattern, openChannel, openLoop, openPicker, removeSlot, renameChannel, toggleSend } from "./make.ts";
+import { BAR, STEP, S, chColor, playing, chName, seek, curPattern, fl, html, noteKey, paint, patLen, pitchName, patch, pos, posStr, ptr, relTick, showUsd, toggleWin, waitFor, waiting } from "./main.ts";
+import { ChordBar, SEND_MODES, addBus, addPreset, busMenu, busOf, cat, cloneChannel, deleteChannel, dragData, dropOk, insertProc, makeUnique, menu, moveSlot, newPattern, openChannel, openLoop, openPicker, removeSlot, renameChannel, toggleSend } from "./make.ts";
 
 const loopTxt = (lp: any) => (lp ? `⟳${lp.until ? ` until ${lp.until}` : ""}${lp.max ? ` · max ${lp.max}` : ""}` : "");
 const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
@@ -95,7 +95,7 @@ export function Playlist() {
   const tracks = Array.from({ length: nTracks }, (_, i) => a?.tracks?.[i]?.name ?? `Track ${i + 1}`);
   const lines = (c: any) => { // the agent waveform: the clip's latest output lines
     const ks = [...S.preview.entries()].filter(([k]) => k.startsWith(`${c.ref}|`)).map(([k, t]) => ({ ch: k.split("|")[1], t }));
-    const chs = new Set([...Object.keys(c.p?.notes ?? {}), ...Object.keys(c.p?.steps ?? {})]);
+    const chs = new Set([...Object.keys(c.p?.notes ?? {}), ...Object.keys(c.p?.steps ?? {}), ...Object.keys(c.p?.follow ?? {})]);
     const take = (S.latest?.voices ?? []).filter((v: any) => v.status === "done" && v.text && chs.has(v.channel)).map((v: any) => ({ ch: v.channel, t: String(v.text) }));
     return (ks.length ? ks : take).slice(-3);
   };
@@ -136,7 +136,7 @@ const target: Record<string, string> = {};
 export const selChannel = () => {
   const pat = curPattern(), chs: any[] = S.project?.channels ?? [];
   if (chs.some((c) => c.id === S.channel)) return S.channel;
-  return chs.find((c) => pat?.notes?.[c.id] || pat?.steps?.[c.id])?.id ?? chs[0]?.id;
+  return chs.find((c) => pat?.notes?.[c.id] || pat?.steps?.[c.id] || pat?.follow?.[c.id])?.id ?? chs[0]?.id;
 };
 // ---- FL's knobs and faders: a channel's volume (`gain`) and its `mix` pan, reverb and delay. Wheel, vertical drag or arrow keys; one gesture = one patch ----
 const FIELD: Record<string, { name: string; lo: number; hi: number; def?: number; text: (v?: number) => string }> = {
@@ -179,6 +179,8 @@ function dial(c: any, k: string, px = 120) {
 }
 const Knob = (c: any, k: string) => { const d = dial(c, k); return html`<span class="knob" ...${d.props} style=${`--a:${-135 + d.frac * 270}deg`}><i></i></span>`; };
 const Fader = (c: any) => { const d = dial(c, "gain", 100); return html`<div class="fader" ...${d.props} style=${`--v:${d.frac}`}><i></i></div>`; };
+/** the notes a channel plays by following the pattern's chords (worked out by the server) */
+const followed = (pat: any, ch: string): any[] => S.harmony?.[pat.id]?.follow[ch] ?? [];
 const stepsOf = (pat: any, ch: string) => Array.from({ length: pat.lengthSteps ?? 16 }, (_, j) => (pat.steps?.[ch]?.[j] ? 1 : 0));
 function commitSteps(pat: any, ch: string, arr: number[], summary: string) {
   const pi = S.project.patterns.indexOf(pat);
@@ -207,7 +209,7 @@ export function Rack() {
   const buses = [...(S.project.mixer?.buses ?? []).map((b: any) => b.id), "master"];
   const groups = (cells: any[]) => Array.from({ length: Math.ceil(n / 4) }, (_, g) => html`<span class=${`beat${g % 2 ? " odd" : ""}`}>${cells.slice(g * 4, g * 4 + 4)}</span>`);
   const rows = chs.map((c, ci) => {
-    const steps = sp?.ch === c.id ? sp.arr : stepsOf(pat, c.id), starts = new Set((pat.notes?.[c.id] ?? []).map((x: any) => Math.floor((pos(x.start) % (n * STEP)) / STEP)));
+    const steps = sp?.ch === c.id ? sp.arr : stepsOf(pat, c.id), starts = new Set([...(pat.notes?.[c.id] ?? []), ...followed(pat, c.id)].map((x: any) => Math.floor((pos(x.start) % (n * STEP)) / STEP)));
     const hits = new Map<number, any>(); for (const v of voices) if (v.channel === c.id) hits.set(Math.floor(v.rel / STEP), v);
     const audible = !c.mute && (!solo || c.solo), out = target[c.id] ?? c.output ?? "master", bi = buses.indexOf(out);
     const cells = steps.map((on: number, i: number) => {
@@ -242,6 +244,7 @@ export function Rack() {
 }
 
 // ---- Piano Roll: instruction rows, notes with output previews; draw, move, resize, delete, box-select, properties ----
+const UNPITCHED = ["drums", "brushes", "rock", "edm", "chipkit", "noise", "shout", "sample"]; // the same as src/project.ts
 const PR = { row: 34, label: 118 }, VH = 64; // VH: the effort (velocity) lane
 let pr: any = null, selNotes = new Set<number>(), lastLen = 96, pop: any = null, vd: any = null;
 /** the effort lane, FL's velocity lane: drag over the bars to set each note's vel (0..1); one patch per drag */
@@ -267,6 +270,8 @@ function pianoNotes(pat: any, ch: any) {
   const len = patLen(pat);
   const ns = (pat.notes?.[ch.id] ?? []).map((n: any, j: number) => ({ n, j, s: pos(n.start) % len, len: n.len ?? STEP, key: n.key ?? 60 }));
   (pat.steps?.[ch.id] ?? []).forEach((v: number, i: number) => v && ns.push({ n: { key: 60 }, j: -1, step: i, s: i * STEP, len: STEP, key: 60 }));
+  for (const n of followed(pat, ch.id)) ns.push({ n, j: -1, s: n.start, len: n.len, key: n.key });
+  for (const c of S.harmony?.[pat.id]?.clashes ?? []) if (c.ch === ch.id && ns[c.j]) ns[c.j].clash = c;
   return ns.map((x: any) => ({ ...x, instr: ch.keymap?.length ? ch.keymap.find((k: any) => k.key === x.key) : { key: x.key, name: pitchName(x.key) } }));
 }
 /** The roll's rows, highest on top: the keymap, or for an instrument channel (no keymap) every key from 5 below its lowest note to 5 above its highest, two octaves at least (48-72 when empty) */
@@ -286,6 +291,7 @@ function prDown(ev: PointerEvent, pat: any, ch: any, rows: any[], notes: any[]) 
   pop = null;
   if (ev.button === 2) {
     if (!note) return;
+    if (note.j < 0 && note.step == null) return; // a followed note: the chord bar's menu changes it
     if (note.j < 0) { const a = stepsOf(pat, ch.id); a[note.step] = 0; return commitSteps(pat, ch.id, a, `cleared step ${note.step + 1} of ${ch.id}`); }
     selNotes.delete(note.j);
     return patch([{ op: "remove", path: `${base}/${note.j}` }], `deleted ${note.instr?.name ?? "note"} at ${posStr(note.s)} of ${ch.id}`);
@@ -348,32 +354,37 @@ export function Piano() {
   if (!pat || !ch) return html`<p class="empty-note">Pick a channel in the rack.</p>`;
   const n = pat.lengthSteps ?? 16, notes = pianoNotes(pat, ch), rows = pianoRows(ch, notes), color = ch.color ?? "#9aa5ae";
   const voices = liveVoices(pat.id).filter((v) => v.channel === ch.id), W = n * Z.pr;
-  const pn = pop && pat.notes?.[ch.id]?.[pop.j];
-  return html`<div class=${`pr${fl(`ch:${ch.id}`)}`} style=${`--c:${color};--col:${Z.pr}px;--row:${PR.row}px`}>
+  const pn = pop && pat.notes?.[ch.id]?.[pop.j], pitched = !ch.keymap?.length && !UNPITCHED.includes(ch.sound), spans: any[] = S.harmony?.[pat.id]?.spans ?? [], top = spans.length ? 38 : 18;
+  // the rows of a chord's tones, lit: an instrument channel's rows go down one semitone at a time, so 12 stripes repeat
+  const lit = (c: any) => `repeating-linear-gradient(${Array.from({ length: 12 }, (_, i) => `${c.pcs.includes((rows[0].key - i + 120) % 12) ? "#4fd1c12e" : "transparent"} ${i * PR.row}px ${(i + 1) * PR.row}px`)})`;
+  return html`<div class=${`pr${fl(`ch:${ch.id}`)}`} style=${`--c:${color};--col:${Z.pr}px;--row:${PR.row}px;--top:${top}px`}>
+    ${ChordBar(pat, ch, pitched)}
     <div class="pr-scroll" onWheel=${zoom("pr", 12, 96)} ref=${(el: HTMLElement | null) => { // open a channel's roll centred on its notes, once per channel and pattern
       const at = `${pat.id}|${ch.id}`, ks = notes.map((x: any) => x.key);
       if (!el || el.dataset.at === at) return;
       el.dataset.at = at;
       const mid = ks.length ? (Math.min(...ks) + Math.max(...ks)) / 2 : 60, i = Math.max(0, rows.findIndex((r: any) => r.key <= mid));
-      el.scrollTop = Math.max(0, 18 + i * PR.row - el.clientHeight / 2);
+      el.scrollTop = Math.max(0, top + i * PR.row - el.clientHeight / 2);
     }}>
       <div class="pr-keys">${rows.map((k: any) => html`<div class=${ch.keymap?.length ? "pkey" : `pkey ${[1, 3, 6, 8, 10].includes(k.key % 12) ? "blk" : "wht"}`} data-hint=${ch.keymap?.length ? `Instruction ${k.name}: ${k.template ?? "{{note.text}}"}` : `Key ${k.key}`}><b>${k.name ?? `key ${k.key}`}</b><small>${k.key}</small></div>`)}
         <div class="vlabel" style=${`height:${VH}px`} data-hint="Effort lane: each bar is a note's velocity, its effort from 0 to 1">Effort</div></div>
       <div class="pr-main" style=${`width:${W}px`}>
         <div class="ruler" style=${`--bw:${Z.pr * 4}px`}>${Array.from({ length: Math.ceil(n / 4) }, (_, i) => html`<span>${posStr(i * 4 * STEP)}</span>`)}</div>
+        ${spans.length ? html`<div class="pr-chords">${spans.map((c) => html`<span style=${`left:${c.s / STEP * Z.pr}px;width:${c.len / STEP * Z.pr}px`}>${c.name}</span>`)}</div>` : null}
         <div class="pr-grid nocm" style=${`height:${rows.length * PR.row}px;--prppt:${Z.pr / STEP}`} onPointerDown=${(e: PointerEvent) => prDown(e, pat, ch, rows, notes)}
           onDblClick=${(e: MouseEvent) => { const el = (e.target as HTMLElement).closest<HTMLElement>(".note"), nt = el && notes[+el.dataset.i!]; if (nt && nt.j >= 0) { pop = { j: nt.j, x: nt.s / STEP * Z.pr, y: (rows.findIndex((k: any) => k.key === nt.key) + 1) * PR.row }; paint(); } }}
           data-hint="Click to draw a note, drag a note to move it, its right edge to resize. Right-click deletes, Shift+drag selects, double-click edits the note. Ctrl+scroll zooms.">
+          ${pitched ? spans.map((c) => html`<i class="tones" aria-hidden="true" style=${`left:${c.s / STEP * Z.pr}px;width:${c.len / STEP * Z.pr}px;background:${lit(c)}`}></i>`) : null}
           ${notes.map((x: any, i: number) => {
             const r = rows.findIndex((k: any) => k.key === x.key);
             if (r < 0) return null;
             const d = pr && x.j >= 0 && selNotes.has(x.j) ? pr : null, ds = d?.mode === "move" ? d.ds : 0, dr = d?.mode === "move" ? d.dr : 0, dl = d?.mode === "size" ? d.ds : 0;
             const vs = voices.filter((v) => v.key === x.key && v.rel === x.s), lv = vs.at(-1), live = S.run.running && vs.some((v) => v.status === "running" || v.status === "waiting");
             const wt = S.run.running && vs.some((v) => v.status === "waiting"), failed = lv?.status === "failed", out = preview(pat.id, ch.id, x.key, x.s);
-            const badges = [wt && "⏳ harness", x.n.when && `if ${x.n.when}`, x.n.pass && `pass ${x.n.pass}`, x.n.slide && "slide ↝", x.j < 0 && "step"].filter(Boolean);
-            return html`<div class=${`note${x.j < 0 ? " stepnote" : ""}${live ? " lit" : ""}${failed ? " failed" : ""}${x.j >= 0 && selNotes.has(x.j) ? " sel" : ""}`} data-i=${i}
+            const badges = [x.clash && `clashes with ${x.clash.chord}`, wt && "⏳ harness", x.n.when && `if ${x.n.when}`, x.n.pass && `pass ${x.n.pass}`, x.n.slide && "slide ↝", x.j < 0 && (x.step == null ? "chord" : "step")].filter(Boolean);
+            return html`<div class=${`note${x.j < 0 ? " stepnote" : ""}${live ? " lit" : ""}${failed ? " failed" : ""}${x.clash ? " clash" : ""}${x.j >= 0 && selNotes.has(x.j) ? " sel" : ""}`} data-i=${i}
                 style=${`left:${(x.s / STEP + ds) * Z.pr + 1}px;top:${clamp(r + dr, 0, rows.length - 1) * PR.row + 2}px;width:${Math.max(8, (x.len / STEP + dl) * Z.pr - 2)}px`}
-                data-hint=${`${x.instr?.name ?? `key ${x.key}`} at ${posStr(x.s)}, ${x.len / STEP} steps${x.n.when ? ` · when ${x.n.when}` : ""}${x.n.pass ? ` · pass ${x.n.pass}` : ""}${x.n.slide ? " · slide: continues the previous voice's conversation" : ""}${out ? ` · last output: ${String(out).slice(0, 120)}` : ""}${x.j < 0 ? " · a step from the rack" : ". Drag to move, right edge to resize, double-click to edit, right-click to delete."}`}>
+                data-hint=${`${x.instr?.name ?? `key ${x.key}`} at ${posStr(x.s)}, ${x.len / STEP} steps${x.n.when ? ` · when ${x.n.when}` : ""}${x.n.pass ? ` · pass ${x.n.pass}` : ""}${x.n.slide ? " · slide: continues the previous voice's conversation" : ""}${out ? ` · last output: ${String(out).slice(0, 120)}` : ""}${x.clash ? ` · a semitone above the ${pitchName(x.clash.tone)} in ${x.clash.chord}` : ""}${x.j < 0 ? (x.step == null ? " · follows the chords" : " · a step from the rack") : ". Drag to move, right edge to resize, double-click to edit, right-click to delete."}`}>
               <span class="l1"><b>${x.instr?.name ?? `key ${x.key}`}</b>${badges.map((b) => html`<span class="badge">${b}</span>`)}</span>
               <span class="out">${failed ? lv.error ?? "failed" : out ?? ""}</span><span class="tag">⏳ ${ch.name ?? ch.id}…</span>
               ${lv && recentHit(lv) ? html`<i class="hit" data-t=${lv.startAt}></i>` : null}</div>`;
@@ -386,7 +397,7 @@ export function Piano() {
             return html`<i style=${`left:${(x.s / STEP) * Z.pr + 2}px;height:${v * 100}%`} data-hint=${`${x.instr?.name ?? "note"} at ${posStr(x.s)}: effort ${v}`}></i>`; })}</div>
       </div>
     </div>
-    ${pn ? html`<form class="pop" style=${`left:${PR.label + pop.x}px;top:${pop.y + 22}px`} onSubmit=${(e: Event) => { e.preventDefault(); savePop(pat, ch, e.target as HTMLFormElement); }}
+    ${pn ? html`<form class="pop" style=${`left:${PR.label + pop.x}px;top:${pop.y + top + 40}px`} onSubmit=${(e: Event) => { e.preventDefault(); savePop(pat, ch, e.target as HTMLFormElement); }}
         onKeyDown=${(e: KeyboardEvent) => { if (e.key === "Escape") { pop = null; paint(); } }}>
       <label>Text<input name="text" value=${pn.text ?? ""} placeholder="note.text in the template" autofocus/></label>
       <label>When<input name="when" value=${pn.when ?? ""} placeholder="CEL, e.g. loop.index > 0"/></label>
@@ -449,7 +460,7 @@ function Buses() {
       <h3 onContextMenu=${(e: MouseEvent) => busMenu(e, b)}><i>${b.id === "master" ? "M" : i + 1}</i><span class="bn">${b.name ?? b.id}</span>${inc ? html`<span class="rx" data-hint=${`Receives a ${inc.mode} send from ${busName(selId)}`}>◀ ${MODE[inc.mode] ?? inc.mode}</span>` : null}</h3>
       <div class="meter" data-bus=${b.id} role="meter" aria-label=${`${b.id} level`} aria-valuenow=${mt.frames} aria-valuemin="0">
         <i></i><i></i><b class="pkl"></b>${mt.at ? html`<b class="hit pk" data-t=${mt.at}></b>` : null}</div>
-      <div class="stat"><span>${mt.frames} fr</span><span>$${mt.cost.toFixed(3)}</span><span class=${mt.errors ? "err" : ""}>⚠${mt.errors}</span></div>
+      <div class="stat"><span>${mt.frames} fr</span>${showUsd(mt.cost) && html`<span>$${mt.cost.toFixed(3)}</span>`}<span class=${mt.errors ? "err" : ""}>⚠${mt.errors}</span></div>
       ${slots.map((s: any, j: number) => s
         ? html`<div class="slot" draggable="true" onDragStart=${(e: DragEvent) => { e.dataTransfer!.setData("application/x-alp-slot", JSON.stringify({ bus: b.id, j })); e.dataTransfer!.effectAllowed = "move"; }}
             onDragOver=${slotOver} onDrop=${(e: DragEvent) => slotDrop(e, b.id, j)} onClick=${(e: Event) => e.stopPropagation()}
@@ -473,9 +484,9 @@ export function Tracer() {
   if (!tk) return html`${bar}<p class="empty-note">No takes yet. Press Space to play, or let your harness call run_start.</p>`;
   const vs: any[] = tk.voices.filter((v: any) => v.startMs != null), end = Math.max(1, ...vs.map((v) => v.endMs ?? v.startMs));
   const frames = (tk.frames ?? []).filter((f: any) => S.voice == null || f.voice === S.voice), r = tk.run;
-  return html`${bar}<div class="tr-head muted">take ${r.id} · ${r.status}${r.stopped ? `: ${r.stopped}` : ""} · ${r.passes} passes · ${vs.length} voices · $${r.costUsd.toFixed(4)} · ${end} ms</div>
+  return html`${bar}<div class="tr-head muted">take ${r.id} · ${r.status}${r.stopped ? `: ${r.stopped}` : ""} · ${r.passes} passes · ${vs.length} voices${showUsd(r.costUsd) ? ` · $${r.costUsd.toFixed(4)}` : ""} · ${end} ms</div>
     <div class="tr"><div class="gantt">${vs.map((v) => html`<button class=${`vrow${fl(`voice:${v.voice}`)}`} data-k=${`v:${v.voice}`} aria-pressed=${S.voice === v.voice} onClick=${() => { S.voice = S.voice === v.voice ? null : v.voice; paint(); }}
-        data-hint=${`${chName(v.channel)} · pass ${v.pass + 1} · ${v.status} · ${(v.endMs ?? v.startMs) - v.startMs} ms · $${v.costUsd.toFixed(4)}${v.cached ? " · cached" : ""}. Click to filter frames.`}>
+        data-hint=${`${chName(v.channel)} · pass ${v.pass + 1} · ${v.status} · ${(v.endMs ?? v.startMs) - v.startMs} ms${showUsd(v.costUsd) ? ` · $${v.costUsd.toFixed(4)}` : ""}${v.cached ? " · cached" : ""}. Click to filter frames.`}>
       <span>${chName(v.channel)} · pass ${v.pass + 1}${v.cached ? " ⧉" : ""}</span><span class="vtrack"><i class=${v.status} style=${`background:${chColor(v.channel)};left:${(v.startMs / end) * 100}%;width:${(((v.endMs ?? v.startMs) - v.startMs) / end) * 100}%`}></i></span></button>`)}</div>
     <div class="frames">${S.voice != null ? html`<p class="muted">Frames of one voice. Click it again to show all.</p>` : null}${frames.map((f: any) => html`<div class="frame"><header><span class=${`k ${f.kind}`}>${f.kind}</span><span class=${`trust ${f.trust}`}>${f.trust ?? "trusted"}</span><span>${chName(f.channel)} → ${f.bus} · pass ${f.pass + 1}${f.final ? " · final" : ""}</span></header>
       <p>${f.text ?? ""}${f.json !== undefined ? html`<span class="muted">${f.text ? "\n" : ""}${JSON.stringify(f.json)}</span>` : null}</p></div>`)}</div></div>`;

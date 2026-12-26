@@ -1,0 +1,19 @@
+{
+  "name": "Instrument",
+  "description": "Plays notes, or follows the pattern's chords. Pick its sound in the channel window.",
+  "needsKey": false,
+  "color": "#4fd1c1",
+  "channel": {
+    "sound": "piano",
+    "generator": {
+      "plugin": "script",
+      "params": {
+        "code": "return ctx.note.text ?? '';"
+      }
+    },
+    "keymap": [],
+    "inputs": [],
+    "context": "fresh",
+    "polyphony": 8
+  }
+}

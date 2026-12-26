@@ -130,10 +130,10 @@ export function renameChannel(id: string) {
   if (n && n !== c.name) set(["channels", ci, "name"], n, `renamed ${id} to ${n}`);
 }
 export function deleteChannel(id: string) {
-  const p = S.project, ci = ids(p.channels).indexOf(id), c = p.channels[ci], pats = (p.patterns ?? []).filter((x: any) => x.notes?.[id] || x.steps?.[id]);
+  const p = S.project, ci = ids(p.channels).indexOf(id), c = p.channels[ci], pats = (p.patterns ?? []).filter((x: any) => x.notes?.[id] || x.steps?.[id] || x.follow?.[id]);
   if (!confirm(`Delete the channel ${c.name ?? id}?${pats.length ? ` Its notes and steps in ${pats.length} pattern${pats.length > 1 ? "s" : ""} go too.` : ""} Undo brings it back.`)) return;
   const ops: any[] = [];
-  (p.patterns ?? []).forEach((x: any, pi: number) => { for (const k of ["notes", "steps"]) if (x[k]?.[id]) ops.push({ op: "remove", path: `/patterns/${pi}/${k}/${ptr(id)}` }); });
+  (p.patterns ?? []).forEach((x: any, pi: number) => { for (const k of ["notes", "steps", "follow"]) if (x[k]?.[id]) ops.push({ op: "remove", path: `/patterns/${pi}/${k}/${ptr(id)}` }); });
   ops.push({ op: "remove", path: `/channels/${ci}` });
   delete S.wins[`ch:${id}`];
   patch(ops, `deleted channel ${id}`);
@@ -310,6 +310,26 @@ export function makeUnique(j: number) {
   patch([...addTo(["patterns"], { ...structuredClone(pat), id, name: `${pat.name ?? pat.id} (unique)` }), { op: "add", path: `/arrangements/0/clips/${j}/ref`, value: id }], `made clip ${j + 1} unique as ${id}`);
 }
 export const openLoop = (e: MouseEvent, kind: "pattern" | "clip", j?: number) => { S.pop2 = { kind, j, x: e.clientX - 20, y: e.clientY + 14 }; paint(); };
+/** what a channel can play from the pattern's chords: [label, its `follow` entry] */
+const FOLLOW: [string, any][] = [
+  ["Chords, held", {}], ["Chords, every beat", { rhythm: "x---" }], ["Chords, off the beat", { rhythm: "..x-" }], ["Chords, stabs", { rhythm: "x--x--x-........" }],
+  ["Arpeggio, 8ths", { part: "arp", rhythm: "x-" }], ["Arpeggio, 16ths", { part: "arp", rhythm: "x" }], ["Bass, held", { part: "bass" }], ["Bass, 8ths", { part: "bass", rhythm: "x-" }],
+];
+/** the piano roll's chord bar: the pattern's chords, and what this channel plays from them */
+export function ChordBar(pat: any, c: any, pitched: boolean) {
+  const pi = pats().indexOf(pat), K = ["patterns", pi, "chords"], F = ["patterns", pi, "follow", c.id], f = pat.follow?.[c.id], name = c.name ?? c.id;
+  const same = (o: any) => !!f && f.around == null && (f.part ?? "chords") === (o.part ?? "chords") && (f.rhythm ?? "") === (o.rhythm ?? "");
+  const follow = (v: any, label: string) => set(F, v, v ? `${c.id} follows the chords of ${pat.id}: ${label.toLowerCase()}` : `${c.id} stopped following the chords of ${pat.id}`);
+  const setChords = (v: string) => { // the pattern grows to hold a longer chart
+    const text = v.trim(), steps = text.replace(/^\||\|$/g, "").split("|").length * 16;
+    return patch([...setAt(S.project, K, text || undefined), ...(steps > (pat.lengthSteps ?? 16) ? setAt(S.project, ["patterns", pi, "lengthSteps"], steps) : [])], `chords of ${pat.id}`);
+  };
+  const freeze = () => patch([...setAt(S.project, ["patterns", pi, "notes", c.id], [...(pat.notes?.[c.id] ?? []), ...(S.harmony?.[pat.id]?.follow[c.id] ?? [])]), ...setAt(S.project, F, undefined)], `turned the followed chords of ${c.id} into notes`);
+  return html`<div class="pr-bar">${field(`chords:${pat.id}`, pat.chords, setChords, { label: "Chords", ph: "Dm7 | Bbmaj7 | Gm7 | A7", err: jp(K), hint: "One bar between each |, several chords in a bar with spaces. Repeats to fill the pattern." })}
+    ${pitched ? html`<button disabled=${!pat.chords && !f} aria-haspopup="menu" class=${f ? "on" : ""} data-hint=${pat.chords ? `What ${name} plays from the chords` : "Write the chords first"}
+      onClick=${(e: MouseEvent) => menu(e, [{ label: "Own notes only", on: !f, act: () => f && follow(undefined, "") }, "-", ...FOLLOW.map(([label, v]) => ({ label, on: same(v), act: () => follow(v, label) })),
+        f && "-", f && { label: "Turn into notes", hint: "Writes what it plays now as notes you can edit; it no longer follows the chords", act: freeze }])}>${name} plays: ${f ? FOLLOW.find(([, v]) => same(v))?.[0].toLowerCase() ?? "custom rhythm" : "own notes"} ▾</button>` : null}</div>`;
+}
 export const patternMenu = (e: MouseEvent) => {
   const pat = curPattern();
   menu(e, [{ label: "New pattern", act: newPattern }, pat && { label: "Clone", act: () => clonePattern(pat) }, pat && { label: "Rename…", act: () => renamePattern(pat) },
