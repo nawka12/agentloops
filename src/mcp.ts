@@ -1,6 +1,6 @@
 // `agentloops mcp`: the MCP protocol layer. Tools live in host.ts; each call is relayed to an open studio that hosts the same project file,
 // or run on this process's own (headless) host.
-import { rmSync } from "node:fs";
+import { existsSync, rmSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
@@ -18,6 +18,7 @@ Rules:
 3. Confirm with the user before destructive edits: removing channels, patterns, buses or arrangements, or rewriting a song you did not create. undo reverts the latest edit from anyone.
 
 Gotchas:
+- Every reply ends with a line "open project: <file>": edits go to that file. A restarted server opens its --project file again, not the last project_open, so check the line when a song has several project files. To export a file, give audio_export its path.
 - A channel only sees what a bus emitted at an earlier barrier (the writer's start+len must be at or before the reader's start).
 - loop.max is required and counts passes.
 - A gate needs hold:"pass" to wait for a later verdict.
@@ -34,14 +35,20 @@ export async function serve(o: { project?: string; scope: keyof typeof RANK; bud
   const allowed = host.tools.filter((t) => RANK[t.scope as keyof typeof RANK] <= RANK[o.scope]);
   const LOCAL = new Set(["project_create", "project_open"]); // these pick which file THIS process works on; a studio's file is fixed
 
+  const current = () => host.st?.file ?? (o.project ? resolve(o.project) : null);
+  let fresh = !!host.st; // nothing answered yet: the agent may still believe in a project_open from before a restart
+  /** the last line of every reply: which file the tools work on (a result can't say it itself: project_get is the song, score_view is text) */
+  const openLine = (name: string, ok: boolean) => {
+    const file = current(), note = fresh && !(ok && LOCAL.has(name)) ? " (this server just started and opened its --project file; if you had another project open, project_open it again)" : "";
+    fresh = false;
+    return { type: "text", text: `open project: ${file && (host.st || findStudio(file)) ? file : "none"}${note}` };
+  };
+
   /** Relay to the studio hosting our project file, else run here. A stale studio.json (dead pid, refused connection) is ignored and deleted. */
-  async function dispatch(name: string, args: any, ctx: Ctx, client: string, throwaway = false) {
-    const file = host.st?.file ?? (o.project ? resolve(o.project) : null), info = file && !LOCAL.has(name) ? findStudio(file) : null;
-    if (!info && file && name === "audio_export" && !throwaway) { // audio needs a browser: a studio with no window serves the page headless Chromium renders, then closes
-      const { studio } = await import("./studio.ts");
-      const s = await studio({ file, port: 0 });
-      try { return await dispatch(name, args, ctx, client, true); } finally { await s.close(); }
-    }
+  async function dispatch(name: string, args: any, ctx: Ctx, client: string) {
+    let file = current();
+    if (name === "audio_export" && args.path && typeof args.path === "string") { const { path, ...rest } = args; file = resolve(path); args = rest; } // another song: its own studio, or a throwaway one, renders it; the open project stays
+    const info = file && !LOCAL.has(name) ? findStudio(file) : null;
     if (info) {
       const res = await fetch(`http://127.0.0.1:${info.port}/api/tool`, {
         method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${info.token}` }, signal: ctx.signal,
@@ -59,6 +66,12 @@ export async function serve(o: { project?: string; scope: keyof typeof RANK; bud
       }
       rmSync(studioFile(dirname(file!)), { force: true }); // ponytail: could delete a studio that started a moment ago; it rewrites the file on its next start
     }
+    if (file && name === "audio_export") { // audio needs a browser: a studio with no window serves the page headless Chromium renders, then closes
+      if (!existsSync(file)) throw new Error(`no project file at ${file}`); // a studio would start a new song there
+      const { studio } = await import("./studio.ts");
+      const s = await studio({ file, port: 0, unlisted: true });
+      try { return await s.host.call(name, args, ctx); } finally { await s.close(); }
+    }
     return host.call(name, args, ctx);
   }
 
@@ -67,15 +80,15 @@ export async function serve(o: { project?: string; scope: keyof typeof RANK; bud
   const annotations = (t: { name: string; scope: string }) => t.scope === "read" ? { readOnlyHint: true } : { readOnlyHint: false, destructiveHint: t.scope !== "edit" || ["audio_export", "project_open"].includes(t.name) };
   server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: allowed.map((t) => ({ name: t.name, description: t.description, inputSchema: t.inputSchema, annotations: annotations(t) })) }));
   server.setRequestHandler(CallToolRequestSchema, async (req, extra) => {
+    const name = req.params.name;
     try {
-      const name = req.params.name;
       if (!allowed.some((x) => x.name === name)) throw new Error(`unknown tool '${name}' (scope ${o.scope})`);
       const client = server.getClientVersion()?.name ?? "unknown", token = extra._meta?.progressToken;
       let n = 0;
       const progress = token == null ? () => {} : (message: string) => { extra.sendNotification({ method: "notifications/progress", params: { progressToken: token, progress: ++n, message } }).catch(() => {}); };
       const out = await dispatch(name, req.params.arguments ?? {}, { source: `mcp:${client}`, signal: extra.signal, progress, scope: o.scope, budget: host.cap ?? undefined }, client);
-      return { content: [{ type: "text", text: typeof out === "string" ? out : JSON.stringify(out) }] };
-    } catch (e: any) { return { isError: true, content: [{ type: "text", text: e.message }] }; }
+      return { content: [{ type: "text", text: typeof out === "string" ? out : JSON.stringify(out) }, openLine(name, true)] };
+    } catch (e: any) { return { isError: true, content: [{ type: "text", text: e.message }, openLine(name, false)] }; }
   });
   const docs: Record<string, string> = { "agentloops://manual": linkRefs(MANUAL, "agentloops://manual/"), ...Object.fromEntries(Object.entries(REFS).map(([f, t]) => [`agentloops://manual/${f}`, t])) };
   server.setRequestHandler(ListResourcesRequestSchema, async () => ({ resources: [

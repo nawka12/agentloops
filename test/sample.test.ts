@@ -61,6 +61,13 @@ test("validator: a sample channel needs samples; samples need the sample sound; 
   }
 });
 
+test("validator: gate is a boolean, on a sample channel", () => {
+  const v = (c: any) => validate(song({ channels: [{ ...ch("c", "sample", [60], { samples: { "60": "a.wav" } }), ...c }], patterns: [{ id: "p" }] })).filter((e) => e.path === "/channels/0/gate");
+  assert.deepEqual([...v({ gate: true }), ...v({ gate: false }), ...v({})], []);
+  assert.match(v({ gate: 1 })[0].message, /true or false/);
+  assert.match(v({ gate: true, sound: "piano", samples: undefined })[0].message, /only works with "sound": "sample"/);
+});
+
 test("GET /api/file serves the song folder's audio and nothing else", async () => {
   const { dir, s } = await setup(), out = mkdtempSync(join(tmpdir(), "alp-sample-out-"));
   try {
@@ -166,4 +173,21 @@ test("sample: several keys are a kit (the nearest mapped key's file, repitched),
     assert.ok(peak(wp, 4, 4.5) < 1e-3, "panned hard right: the left is silent");
     assert.ok(loud / soft > 1.3 && loud / soft < 1.7, `vel 1 is 1.5x vel 0.5: ${loud / soft}`);
   } finally { await m.client.close(); await s.close(); }
+});
+
+// 120 BPM, a 0.5 s file: a 16th (0.125 s) in bar 1 and a note longer than the file in bar 3
+test("sample: gate ends a note at its length; without it the file plays whole", { skip, timeout: 120_000 }, async (t) => {
+  const notes = [{ start: "1:01", len: 24, key: 60 }, { start: "3:01", len: 192, key: 60 }], ends: number[][] = [];
+  for (const gate of [false, true]) {
+    const { file, s } = await setup({ gate }, notes), m = await mcp(file);
+    try {
+      const w = pcm((await m.call("audio_export", { file: "gate.wav" })).file), last = (at: number) => { let i = Math.round((at + 1.9) * w.rate); while (i > at * w.rate && Math.abs(w.l[i]) < 1e-3) i--; return i / w.rate - at; };
+      ends.push([last(0), last(4)]);
+      if (gate) assert.ok(Math.abs(peak(w, 0.02, 0.1) - 0.4) < 0.02, "full level until it is released");
+    } finally { await m.client.close(); await s.close(); }
+  }
+  t.diagnostic(`last sound, 16th and a 1 s note: ${ends.map((e, i) => `${i ? "gate" : "no gate"} ${e.map((x) => (x * 1e3).toFixed(0)).join(", ")} ms`).join("; ")}`);
+  const [[open, openLong], [gated, gatedLong]] = ends;
+  assert.ok(Math.abs(open - 0.5) < 0.01 && Math.abs(openLong - 0.5) < 0.01, "ungated: the whole file, as before");
+  assert.ok(gated > 0.1 && gated < 0.18, `gated: a 16th ends after ${gated} s`); assert.ok(Math.abs(gatedLong - 0.5) < 0.01, "a note longer than the file ends with it");
 });

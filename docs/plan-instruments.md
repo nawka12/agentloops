@@ -308,6 +308,18 @@ Kawaii bass leans on 8-bit leads, and `chip` (a 50% square through a 5.2 kHz low
 - [x] `chipkit` (after the user pointed out S.O.R.e's 8-bit claps, 2026-12-20): its intro has claps on 2 and 4 and hats on the off-beat 8ths, and a clap on each kick into the drop. The clap is NES noise: from 1.5-5 kHz it is -3 dB at 4 kHz, -10 at 6.3 kHz, a null at 8.86 kHz (-26), an image lobe at 10-13 kHz (-12 to -14, a held signal's first sidelobe is -13.3) and a second null near 17.7 kHz, i.e. 1-bit noise held at 8.86 kHz (NES noise period 202), highpassed near 1 kHz, flat for 90 ms then gone by 140 ms; the hats are the same noise from 3 kHz, ~50 ms. Built as the NES 15-bit LFSR (long mode) at 8.86 kHz, one buffer per context; kick a triangle 180 → 45 Hz; snare noise from 600 Hz plus a 220 → 110 Hz triangle. Levels within 1-2 dB of `drums` (clap set near the snares, since `drums`' clap is 8 dB under its snare). Test: the rendered clap's null at -27.4 dB and image at -11.5 dB, gated.
 - Recreation check: S.O.R.e's intro (4 bars) rebuilt in ~/agl-song/sore-intro: band levels within ±3.7 dB of the original over bars 1-3, claps and hats within 2 dB per hit.
 
+### 19: 8-bit piano, `sample` gate, naming the project (2026-12-22)
+
+From the song agent of いちごの日 (`agentloops-feedback.md` and `agentloops-8bit-piano-spec.md` in its song folder). Its one blocker: after a restart the MCP server reopened its `--project` file, and the next export rendered another variant of the song without saying so.
+
+- [x] Every MCP reply ends with `open project: <file>`, errors too, and the first one after a start says the server just opened its `--project` file. The last `project_open` is not remembered: a script or a second session that starts the server with `--project a` must get a.
+- [x] `audio_export` takes `path` (render a file without opening it) and returns `project`, the file it rendered. A path with no file is an error. The throwaway studio of a headless export no longer writes `studio.json`, so it can't displace the user's open studio on another song in the folder.
+- [x] `chippiano`: two pulses, 25% for 2 frames of 1/60 s, then 50%, fading in 15 volume steps (time constant 0.28 s at key 60, 0.07 s for notes under 0.25 s, shorter up the keyboard), 3 dB per octave less below key 66, `vel` as loudness, dry. The song's owner picked the sound as WAV files. Measured: harmonic 2 at -3.0 dB in the hammer and -58.5 dB in the body; a held note lasts 1450 ms at key 36, 817 at 69 and 417 at 108; a 16th 129 ms; +0.7 dB against `triangle`.
+- [x] Channel `gate` for `sample`: a note ends at its length with a 50 ms release (a 16th of a 0.5 s file: 147 ms, 500 without). Off by default, since vocals depend on the file playing whole.
+- [x] Manual, sounds and genre tips; tests in `test/export.test.ts`, `test/chip.test.ts` and `test/sample.test.ts`.
+
+Not built: a loop for `sample`, a gate switch in the studio.
+
 ### F (optional): demo songs
 
 A mellow piano piece or a jazz trio (piano, upright, brushes, sax), a J-rock song and a ballad, in `examples/` next to `kawaii-bass.alp.json`, so they show up in the studio Browser.

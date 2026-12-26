@@ -52,7 +52,7 @@ export const INSTRUMENT_GEN = { plugin: "script", params: { code: "return ctx.no
 export const pitchName = (k: number) => ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"][k % 12] + Math.floor(k / 12);
 const PROCS = ["fx.gate", "fx.validator", "fx.formatter", "fx.limiter"];
 // channel `sound` (sonification instrument); keep in sync with SOUNDS in ui/sound.ts
-export const SOUNDS = ["auto", "triangle", "sine", "square", "saw", "supersaw", "sub", "chip", "pulse12", "pulse25", "pulse50", "pluck", "bell", "drums", "piano", "sax", "trumpet", "trombone", "epiano", "organ", "upright", "vibes", "brushes", "eguitar", "distguitar", "ebass", "rock", "guitar", "pad", "noise", "strings", "violin", "harp", "glock", "timpani", "choir", "reese", "acid", "wobble", "808", "brass", "flute", "marimba", "heavy", "crunch", "chug", "clean", "pizz", "chop", "growl", "finger", "slap", "ooh", "shout", "synorgan", "whistle", "synchoir", "accordion", "edm", "chipkit", "sample"];
+export const SOUNDS = ["auto", "triangle", "sine", "square", "saw", "supersaw", "sub", "chip", "pulse12", "pulse25", "pulse50", "pluck", "bell", "drums", "piano", "chippiano", "sax", "trumpet", "trombone", "epiano", "organ", "upright", "vibes", "brushes", "eguitar", "distguitar", "ebass", "rock", "guitar", "pad", "noise", "strings", "violin", "harp", "glock", "timpani", "choir", "reese", "acid", "wobble", "808", "brass", "flute", "marimba", "heavy", "crunch", "chug", "clean", "pizz", "chop", "growl", "finger", "slap", "ooh", "shout", "synorgan", "whistle", "synchoir", "accordion", "edm", "chipkit", "sample"];
 export const AUDIO_TYPES: Record<string, string> = { ".wav": "audio/wav", ".ogg": "audio/ogg", ".flac": "audio/flac", ".mp3": "audio/mpeg" }; // the files a `sample` channel plays
 /** why `f` can't be a `sample` file (a relative path inside the song's folder: forward slashes, no . or .. segments, an audio extension), or undefined. Pure: whether the file exists is the export's business */
 export function badSamplePath(f: any) {
@@ -146,6 +146,10 @@ export function validate(p: any): Err[] {
         const bad = badSamplePath(f);
         if (bad) err(at("samples", k), `bad sample file ${JSON.stringify(f)}: ${bad}`, `Use a path like "sfx/riser.wav" in the song's folder`);
       }
+    }
+    if (c.gate != null) {
+      if (typeof c.gate !== "boolean") err(at("gate"), "gate must be true or false", 'Use "gate": true, or remove it');
+      else if (c.sound !== "sample") err(at("gate"), `gate only works with "sound": "sample" (this channel's sound is ${JSON.stringify(c.sound ?? "auto")})`, "Remove gate: every other sound decides by itself how a note ends");
     }
     if (c.gain != null && !(typeof c.gain === "number" && c.gain >= 0 && c.gain <= 1)) err(at("gain"), "gain must be a number from 0 to 1", 'Use e.g. "gain": 0.8');
     if (c.polyphony != null && !(Number.isInteger(c.polyphony) && c.polyphony > 0)) err(at("polyphony"), "polyphony must be a positive integer", "Use e.g. 4");

@@ -197,6 +197,51 @@ test("audio_export with no tab renders in headless Chromium", { skip: chromium ?
   } finally { await m.client.close(); await s.close(); }
 });
 
+/** two variants of one song in a folder: a.alp.json (1 s) and b.alp.json (2 s) */
+function variants() {
+  const dir = mkdtempSync(join(tmpdir(), "alp-export-test-")), files = ["a", "b"].map((id, i) => {
+    const file = join(dir, `${id}.alp.json`);
+    writeFileSync(file, JSON.stringify({ format: "agentloops/1", name: "Same name", clock: { bpm: 240 }, channels: [{ id: "c", name: "C", sound: "pluck" }],
+      patterns: [{ id: "p", lengthSteps: 16 * (i + 1), notes: { c: [{ start: 0, len: 48, key: 60 }] } }], arrangements: [{ id: "a", clips: [{ ref: "p", start: "1:01" }] }] }));
+    return file;
+  });
+  return { dir, a: files[0], b: files[1] };
+}
+
+test("every reply names the open project; a restarted server says it reopened its --project file", async () => {
+  const { dir, a, b } = variants();
+  const line = async (m: any, name: string, args: any = {}) => { const r = await m.client.callTool({ name, arguments: args }); return { err: !!r.isError, text: r.content[0].text, line: r.content.at(-1).text }; };
+  const m = await mcp(a);
+  try {
+    assert.match((await line(m, "score_view")).line, new RegExp(`^open project: ${a} \\(this server just started`));
+    assert.equal((await line(m, "project_get")).line, `open project: ${a}`, "said once");
+    assert.equal((await line(m, "project_open", { path: b })).line, `open project: ${b}`);
+    const bad = await line(m, "channel_upsert", { channel: {} });
+    assert.ok(bad.err); assert.equal(bad.line, `open project: ${b}`, "an error names it too");
+  } finally { await m.client.close(); }
+  const again = await mcp(a); // the restart: b is forgotten
+  try {
+    const typo = await line(again, "audio_export", { path: join(dir, "typo.alp.json") });
+    assert.match(typo.line, new RegExp(`^open project: ${a} \\(this server just started`));
+    assert.ok(typo.err); assert.match(typo.text, /no project file at .*typo\.alp\.json/); assert.ok(!existsSync(join(dir, "typo.alp.json")), "no new song at a mistyped path");
+  } finally { await again.client.close(); }
+  const opened = await mcp(a);
+  try { assert.equal((await line(opened, "project_open", { path: b })).line, `open project: ${b}`, "nothing to warn about when the first call opens a project"); } finally { await opened.client.close(); }
+});
+
+test("audio_export path: renders another project file; the open project and the user's studio stay", { skip: chromium ? false : "chromium is not installed", timeout: 120_000 }, async () => {
+  const { dir, a, b } = variants(), s = await studio({ file: a, port: 0 }), m = await mcp(a), info = join(dir, ".agentloops/studio.json"), was = readFileSync(info, "utf8");
+  try {
+    const r = await m.call("audio_export", { path: b, file: "b.wav" });
+    assert.equal(r.project, b); assert.equal(r.file, join(dir, "b.wav"));
+    assert.ok(Math.abs(r.seconds - 4) < 0.1, `b is 2 s plus the 2 s tail: ${r.seconds}`);
+    assert.equal(readFileSync(info, "utf8"), was, "the studio on a is still listed");
+    const st = await m.call("studio_status"); assert.equal(st.host, "studio"); assert.equal(st.file, a);
+    const ra = await m.call("audio_export", { file: "a.wav" }); // through the open studio
+    assert.equal(ra.project, a); assert.ok(Math.abs(ra.seconds - 3) < 0.1, `a is 1 s plus the tail: ${ra.seconds}`);
+  } finally { await m.client.close(); await s.close(); }
+});
+
 test("export timing: a 64 s click track starts at 0 and stays on the grid", { skip: chromium ? false : "chromium is not installed", timeout: 180_000 }, async () => {
   const bpm = 180, beats = 192; // 48 bars of claves on every beat (a click with a 1 ms attack)
   const { file, s } = await setup({

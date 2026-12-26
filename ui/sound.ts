@@ -8,7 +8,7 @@ export const sound = { on: load("on", true) as boolean, vol: load("vol", 0.6) as
 const stats = { started: 0, stopped: 0, active: 0, chimes: 0, blips: 0, clicks: 0, events: 0, kicks: 0 };
 (window as any).__sound = stats;
 const MAX = 24; // ponytail: at most 24 sustained live tones; later voices are silent until one ends. Steal the oldest if big chords matter
-export const FAMILIES: Record<string, string[]> = { lead: ["triangle", "sine", "square", "saw", "chip", "pulse12", "pulse25", "pulse50", "brass", "flute", "whistle", "chop"], horns: ["sax", "trumpet", "trombone"], strings: ["strings", "violin", "pizz", "harp"], keys: ["piano", "epiano", "organ", "synorgan", "accordion"], bass: ["sub", "upright", "finger", "slap", "ebass", "reese", "acid", "wobble", "808", "growl"], guitar: ["eguitar", "distguitar", "guitar", "heavy", "crunch", "chug", "clean"], voice: ["choir", "ooh", "shout"], pad: ["supersaw", "pad", "synchoir"], mallets: ["pluck", "bell", "marimba", "vibes", "glock", "timpani"], drums: ["drums", "brushes", "rock", "edm", "chipkit"], fx: ["noise", "sample"] };
+export const FAMILIES: Record<string, string[]> = { lead: ["triangle", "sine", "square", "saw", "chip", "pulse12", "pulse25", "pulse50", "brass", "flute", "whistle", "chop"], horns: ["sax", "trumpet", "trombone"], strings: ["strings", "violin", "pizz", "harp"], keys: ["piano", "chippiano", "epiano", "organ", "synorgan", "accordion"], bass: ["sub", "upright", "finger", "slap", "ebass", "reese", "acid", "wobble", "808", "growl"], guitar: ["eguitar", "distguitar", "guitar", "heavy", "crunch", "chug", "clean"], voice: ["choir", "ooh", "shout"], pad: ["supersaw", "pad", "synchoir"], mallets: ["pluck", "bell", "marimba", "vibes", "glock", "timpani"], drums: ["drums", "brushes", "rock", "edm", "chipkit"], fx: ["noise", "sample"] };
 export const SOUNDS = Object.values(FAMILIES).flat();
 const ONESHOT = new Set(["pluck", "bell", "marimba", "drums", "brushes", "rock", "edm", "chipkit", "shout", "sample"]); // a sound in neither this nor SAMPLED is sustained (see SUSTAIN)
 const span = (a: number, b: number) => Array.from({ length: (b - a) / 3 + 1 }, (_, i) => a + 3 * i); // a recorded note every minor third
@@ -263,6 +263,19 @@ const SUSTAIN: Record<string, Sus> = {
   pulse12: { make: (r, f) => pulse(r, f, 0.125), peak: 0.11, hold: 0.11, a: 0.002, rel: 0.03 },
   pulse25: { make: (r, f) => pulse(r, f, 0.25), peak: 0.08, hold: 0.08, a: 0.002, rel: 0.03 },
   pulse50: { make: (r, f) => pulse(r, f, 0.5), peak: 0.05, hold: 0.05, a: 0.002, rel: 0.03 },
+  // 8-bit piano: a console pulse with a piano's shape. Two 60 Hz frames of 25% duty (the hammer), then a 50% body, both swinging equally far (createPeriodicWave scales each wave's peak to 1, hence 1.425),
+  // fading in the console's 15 volume steps, one change per frame at most (audible on purpose). Higher notes fade sooner; a note under 0.25 s fades four times faster, so 16ths stay plucked. Below F#4 the level
+  // tapers 3 dB an octave (low squares are heavy). The fade is on its own gain: release() puts the outer one back to `hold`
+  chippiano: {
+    make: (r, f, t, vel, p, dur) => {
+      const tau = (dur && dur < 0.25 ? 0.07 : 0.28) * (hz(60) / f) ** 0.3, top = (0.5 + vel) * Math.min(1, (f / hz(66)) ** 0.5), env = gain(r, top);
+      const oscs = [[0.25, 1.425, 0], [0.5, 0, 1]].flatMap(([duty, first, then]) => { const o = pulse(r, f, duty), g = gain(r, first); g.gain.setValueAtTime(first, t); g.gain.setValueAtTime(then, t + 2 / 60); o.head.connect(g); g.connect(env); return o.oscs; });
+      env.gain.setValueAtTime(top, t);
+      for (let v = 14; v >= 0; v--) env.gain.setValueAtTime((top * v) / 15, t + Math.ceil(60 * tau * Math.log(15 / (v + 0.5))) / 60);
+      return chain(oscs, env);
+    },
+    peak: 0.2, hold: 0.2, a: 0.002, rel: 0.03,
+  },
   // clean electric guitar: the string through a highpass (DC) and a lowpass (tone), mixed with a chorus (a 6 ms delay swept by a slow LFO)
   eguitar: {
     make: (r, f, t, vel, p) => {
@@ -491,9 +504,9 @@ const release = (v: Voice, now: number, at: number) => {
   else { g.cancelScheduledValues(Math.max(now, at)); g.setValueAtTime(Math.max(0.0001, g.value), Math.max(now, at)); } // ponytail: older engines jump to the current level
   g.exponentialRampToValueAtTime(0.0001, at + v.rel); v.oscs.forEach((x) => x.stop(at + v.rel + 0.05));
 };
-/** play one note of any instrument at time t on rig r; sustained and sampled kinds (and the brushes swirl) are returned for release, one-shots handle themselves. vel only matters to sampled ones, the ride and `guitar`; `dur` (the note's seconds, 0 if unknown) only to `noise`, `growl` and a `choke`; `bpm` only to `wobble`, `text` only to `chop`, `growl` and `shout` */
+/** play one note of any instrument at time t on rig r; sustained and sampled kinds (and the brushes swirl and a gated `sample`) are returned for release, one-shots handle themselves. vel only matters to sampled ones, the ride, `guitar` and `chippiano`; `dur` (the note's seconds, 0 if unknown) only to `noise`, `growl`, `chippiano` and a `choke`; `bpm` only to `wobble`, `text` only to `chop`, `growl` and `shout` */
 /** `mix`: the channel's mix settings (into its chain; its pan adds to the note's, clamped) */
-function note(r: Rig, kind: string, key: number, t: number, lvl: number, vel = 0.5, p = 0, ch = "", dur = 0, bpm = 120, text?: string, mix?: any, bend?: [number, number][], samples?: Samples, off = 0) {
+function note(r: Rig, kind: string, key: number, t: number, lvl: number, vel = 0.5, p = 0, ch = "", dur = 0, bpm = 120, text?: string, mix?: any, bend?: [number, number][], samples?: Samples, off = 0, gate = false) {
   if (bend) r = { ...r, bend: bend.map(([k, s]) => [t + (k * 60) / bpm / 96, s * 100]) };
   tempo(r.root, bpm);
   const x = mix ? chainOf(r.root, ch, kind, mix) : undefined;
@@ -505,14 +518,14 @@ function note(r: Rig, kind: string, key: number, t: number, lvl: number, vel = 0
   if (p) { const o = pan(r, p), q = pan(r, p); o.connect(r.out); q.connect(r.pump); r = { ...r, out: o, pump: q }; } // a panned note plays into its own panners (the reverb send stays centred; `duck` stays the real pump)
   if (KITS.includes(kind)) return drum(r, key, t, lvl, vel, kind, ch);
   if (kind === "shout") { shout(r, fileOf(kind, key, vel, text)!, t, lvl, vel); return null; }
-  if (kind === "sample") { sampleNote(r, samples, key, t, lvl, vel, ch, off); return null; }
+  if (kind === "sample") return sampleNote(r, samples, key, t, lvl, vel, ch, off, gate);
   if (ONESHOT.has(kind)) { (kind === "pluck" ? pluck : kind === "marimba" ? marimba : bell)(r, hz(key), t, lvl); return null; }
   if (SAMPLED[kind]) return sampled(r, kind, key, t, lvl, vel, p, dur);
   return sustain(r, kind, key, t, lvl, vel, p, dur, bpm, text);
 }
 
 const tones = new Map<string, Voice & { until: number }>();
-export type VoiceSound = { sound?: string; gain?: number; dur?: number; vel?: number; pan?: number; ch?: string; bpm?: number; text?: string; bend?: [number, number][]; mix?: any; samples?: Samples; off?: number }; // off: seconds already played when a note starts partway (a sample seeks, the rest ignore it); mix, samples: the channel's; bend: pitch points [tick, semitones]
+export type VoiceSound = { sound?: string; gain?: number; dur?: number; vel?: number; pan?: number; ch?: string; bpm?: number; text?: string; bend?: [number, number][]; mix?: any; samples?: Samples; gate?: boolean; off?: number }; // off: seconds already played when a note starts partway (a sample seeks, the rest ignore it); mix, samples, gate: the channel's; bend: pitch points [tick, semitones]
 const kindOf = (plugin: string, s?: string) => (s && s !== "auto" ? s : BY_PLUGIN[plugin] ?? "triangle");
 // Lookahead: an event carries the server clock (`at`, ms). Events play as far apart as the server sent them, LAG behind, so SSE and
 // main-thread jitter doesn't flam a chord or swing the drums; an event later than LAG plays at once.
@@ -532,7 +545,7 @@ export function voiceStart(id: string, key: number, plugin: string, o: VoiceSoun
   if (!live() || tones.has(id)) return;
   const kind = kindOf(plugin, o.sound);
   if (!ONESHOT.has(kind) && tones.size >= MAX) return;
-  const t = Math.max(ac!.currentTime, when(at) - late(o.mix, ac!.sampleRate)), v = note(R, kind, key ?? 60, t, o.gain ?? 1, o.vel, o.pan, o.ch, o.dur, o.bpm, o.text, o.mix, o.bend, o.samples, o.off);
+  const t = Math.max(ac!.currentTime, when(at) - late(o.mix, ac!.sampleRate)), v = note(R, kind, key ?? 60, t, o.gain ?? 1, o.vel, o.pan, o.ch, o.dur, o.bpm, o.text, o.mix, o.bend, o.samples, o.off, o.gate);
   stats.started++;
   if (!v) { stats.stopped++; if (KITS.includes(kind) && (key === 35 || key === 36)) stats.kicks++; return; }
   tones.set(id, { ...v, until: t + Math.max(0.05, (o.dur ?? 0) * 0.92) }); stats.active = tones.size;
@@ -582,15 +595,16 @@ function cymbal(r: Rig, f: string, t: number, lvl: number, vel: number) {
 }
 const heldSamples = new Set<{ src: AudioBufferSourceNode; g: GainNode; ch: string; level: number }>(); // live sample voices, so Stop and mute reach a long file
 /** a `sample` channel's note: the file mapped to the key, or the nearest mapped key's repitched by the difference in semitones (so one mapping is a pitched sampler, several an FX kit), played to its end at the
- *  level it was recorded at (vel 0.5 is unity), from `off` seconds in when it starts partway; skipped until its buffer has loaded. ponytail: no loop or gate mode, and the note's length is ignored; add one when a song needs a held loop */
-function sampleNote(r: Rig, samples: Samples | undefined, key: number, t: number, lvl: number, vel: number, ch = "", off = 0) {
+ *  level it was recorded at (vel 0.5 is unity), from `off` seconds in when it starts partway; skipped until its buffer has loaded. `gate` (the channel's): the note ends at its length instead, so it is returned for release, on a gain of its own (`g` is the mute's, see hush). ponytail: no loop mode; add one when a song needs a held loop */
+function sampleNote(r: Rig, samples: Samples | undefined, key: number, t: number, lvl: number, vel: number, ch = "", off = 0, gate = false): Voice | null {
   const m = mapped(samples, key), b = m && fetchSample(r.c, m[1]).b;
-  if (!m || !b) return;
+  if (!m || !b) return null;
   const rate = 2 ** ((key - m[0]) / 12), at = off * rate; // `off` is song seconds; the file is `rate` times faster or slower
-  if (at >= b.duration) return;
-  const src = r.c.createBufferSource(), level = lvl * (0.5 + vel), g = gain(r, level);
-  src.buffer = b; src.playbackRate.value = rate; bendOn(r, src.detune); src.connect(g); g.connect(r.out); src.start(t, at);
+  if (at >= b.duration) return null;
+  const src = r.c.createBufferSource(), level = lvl * (0.5 + vel), g = gain(r, level), env = gain(r);
+  src.buffer = b; src.playbackRate.value = rate; bendOn(r, src.detune); src.connect(env); env.connect(g); g.connect(r.out); src.start(t, at);
   if (r.c === ac) { const v = { src, g, ch, level }; heldSamples.add(v); src.onended = () => heldSamples.delete(v); }
+  return gate ? { g: env, oscs: [src], rel: 0.05, hold: [t, 1] } : null;
 }
 /** a shout (file shout/<word>, from fileOf) layered three times, ±25 cents, 0-25 ms apart and spread across the stereo field, so a single voice reads as a gang. The key doesn't matter */
 function shout(r: Rig, f: string, t: number, lvl: number, vel: number) {
@@ -697,7 +711,7 @@ export function chime() { stats.events++; if (!live()) return; ping([1568], "sin
 export function click(accent: boolean) { if (!live() || !sound.metro) return; ping([accent ? 1760 : 1175], "sine", accent ? 0.16 : 0.09, 0.05); stats.clicks++; }
 
 // ---- export: bounce a score to WAV offline (faster than real time, sample-exact timing) ----
-export type Score = { bpm: number; end: number; notes: { ch: string; key: number; start: number; len: number; vel?: number; pan?: number; text?: string; bend?: [number, number][] }[]; channels: { id: string; plugin?: string; sound?: string; gain?: number; mix?: any; samples?: Samples }[]; mix?: any };
+export type Score = { bpm: number; end: number; notes: { ch: string; key: number; start: number; len: number; vel?: number; pan?: number; text?: string; bend?: [number, number][] }[]; channels: { id: string; plugin?: string; sound?: string; gain?: number; mix?: any; samples?: Samples; gate?: boolean }[]; mix?: any };
 /** Render the score with the same instruments and return a 16-bit stereo WAV. Ticks: 96 per beat, tick 0 at the file's first sample. A 2 s tail lets reverb ring out.
  *  stem: render only that channel, pre-master (no master stage), with its own reverb and delay, still ducked by the other channels' kicks (they play silently) */
 export async function renderWav(s: Score, rate = RATE, stem?: string): Promise<ArrayBuffer> {
@@ -723,7 +737,7 @@ export async function renderWav(s: Score, rate = RATE, stem?: string): Promise<A
     if (!plays(n)) { duckAt(r, t, n.ch, kindAt(n.ch)); continue; }
     const b: Rig = { ...r, out: gain(r), pump: gain(r), verb: gain(r), bus: true }, bus = [b.out, b.pump, b.verb];
     b.out.connect(r.out); b.pump.connect(r.pump); b.verb.connect(r.verb); made.length = 0;
-    const v = note(b, kindAt(n.ch), n.key, t, chs.get(n.ch)?.gain ?? 1, n.vel, n.pan, n.ch, sec(n.len), s.bpm, n.text, chs.get(n.ch)?.mix, n.bend, chs.get(n.ch)?.samples);
+    const v = note(b, kindAt(n.ch), n.key, t, chs.get(n.ch)?.gain ?? 1, n.vel, n.pan, n.ch, sec(n.len), s.bpm, n.text, chs.get(n.ch)?.mix, n.bend, chs.get(n.ch)?.samples, 0, chs.get(n.ch)?.gate);
     if (v) release(v, t, t + Math.max(0.05, sec(n.len) * 0.92));
     let left = made.length;
     if (!left) ended.push(bus); else for (const x of made) x.onended = () => { if (--left === 0) ended.push(bus); };

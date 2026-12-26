@@ -24,7 +24,8 @@ const SONG = /^[\w.-]+\.alp\.json$/;
 const songs = (d: string) => readdirSync(d).filter((f) => SONG.test(f)).sort().map((f) => { let name = f; try { name = JSON.parse(readFileSync(resolve(d, f), "utf8")).name ?? f; } catch {} return { file: f, name }; });
 const presets = () => readdirSync(PRESETS).filter((f) => f.endsWith(".json")).sort().map((f) => ({ id: f.slice(0, -5), ...JSON.parse(readFileSync(new URL(f, PRESETS), "utf8")) }));
 
-export async function studio(o: { file: string; port?: number; onClosed?: () => void; graceMs?: number }) {
+/** `unlisted`: don't publish studio.json (one export's throwaway studio: it must not take over from the user's open studio on another song of the folder) */
+export async function studio(o: { file: string; port?: number; onClosed?: () => void; graceMs?: number; unlisted?: true }) {
   let file = resolve(o.file);
   const dir = dirname(file), log = eventsFile(dir);
   mkdirSync(dirname(log), { recursive: true });
@@ -145,7 +146,7 @@ export async function studio(o: { file: string; port?: number; onClosed?: () => 
       const on = new Set(chs.filter((c) => !c.mute && (!solo || c.solo)).map((c) => c.id));
       const notes = plan.clips.flatMap((c: any) => c.notes).filter((n: any) => on.has(n.ch)).map((n: any) => ({ ch: n.ch, key: n.key, start: n.start, len: n.len, vel: n.vel, pan: n.pan, text: n.text, bend: n.bend }));
       json(res, 200, { name: p.name, bpm: p.clock?.bpm ?? 120, end: Math.max(0, ...plan.clips.map((c: any) => c.start + c.len)), notes, mix: p.mix,
-        channels: chs.map((c) => ({ id: c.id, plugin: c.generator?.plugin, sound: c.sound, gain: c.gain, mix: c.mix, samples: urls[c.id] })) });
+        channels: chs.map((c) => ({ id: c.id, plugin: c.generator?.plugin, sound: c.sound, gain: c.gain, mix: c.mix, samples: urls[c.id], gate: c.gate })) });
     },
     // the browser's half of audio_export: ack = "I am rendering it" (no ack in 10 s and the host goes headless); the upload is the WAV, or JSON {error}
     "POST /api/export/(\\w+)/ack": async (_q, res, m) => { const j = ex.jobs.get(m[1]); if (!j) return json(res, 404, { error: "unknown or expired export" }); j.acked(); json(res, 200, { ok: true }); },
@@ -302,12 +303,12 @@ export async function studio(o: { file: string; port?: number; onClosed?: () => 
   await listen(port).catch((e) => { if (e.code !== "EADDRINUSE" || !port) throw e; return listen(0); }); // another song's studio has the port: take a free one
   port = (server.address() as any).port;
   host.studioUrl = `http://127.0.0.1:${port}/`;
-  publish();
+  if (!o.unlisted) publish();
   const unpublish = () => { try { if (JSON.parse(readFileSync(infoFile, "utf8")).token === token) rmSync(infoFile); } catch {} };
   process.on("exit", unpublish);
   const ping = setInterval(() => { for (const c of clients) c.write(": ping\n\n"); }, 15000);
   return {
-    url: host.studioUrl, port,
+    url: host.studioUrl, port, host,
     async close() {
       clearInterval(ping); clearTimeout(gone); w1.close(); w2.close(); clearTimeout(t1); clearTimeout(t2); unpublish(); process.off("exit", unpublish);
       await Promise.all([...host.runs.values()].map((r) => (r.ac.abort(), r.promise))); // a run waiting on a harness would never end by itself

@@ -1,4 +1,4 @@
-// Slice 18, 8-bit sounds: the NES pulse leads, 12.5%, 25% and 50% wide, and the `chipkit` drums. The renders run in headless Chromium.
+// 8-bit sounds: the NES pulse leads, 12.5%, 25% and 50% wide, and the `chipkit` drums (slice 18), and `chippiano` (slice 19). The renders run in headless Chromium.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
@@ -23,9 +23,9 @@ async function render(project: any) {
   try {
     const r: any = await client.callTool({ name: "audio_export", arguments: { file: "chip.wav" } });
     if (r.isError) throw new Error(r.content[0].text);
-    const b = readFileSync(JSON.parse(r.content[0].text).file), rate = b.readUInt32LE(24), n = (b.length - 44) / 4, l = new Float32Array(n);
-    for (let i = 0; i < n; i++) l[i] = b.readInt16LE(44 + i * 4) / 32768;
-    return { rate, l };
+    const b = readFileSync(JSON.parse(r.content[0].text).file), rate = b.readUInt32LE(24), n = (b.length - 44) / 4, l = new Float32Array(n), r2 = new Float32Array(n);
+    for (let i = 0; i < n; i++) { l[i] = b.readInt16LE(44 + i * 4) / 32768; r2[i] = b.readInt16LE(46 + i * 4) / 32768; }
+    return { rate, l, r: r2 };
   } finally { await client.close(); await s.close(); }
 }
 /** the level (dB) of frequency f in the `len` seconds from `from`: a Hann-windowed Goertzel */
@@ -69,4 +69,21 @@ test("chipkit: the clap is held 8.86 kHz noise, gated after 90 ms", { skip, time
   assert.ok(nul < img - 6, `no null at 8.86 kHz: ${(nul - main).toFixed(1)} vs the image ${(img - main).toFixed(1)} dB`);
   assert.ok(img - main > -22 && img - main < -8, `the image lobe is ${(img - main).toFixed(1)} dB, want about -13`);
   assert.ok(rms(0.2, 0.3) < rms(0.01, 0.08) - 40, "the clap is not gated");
+});
+
+// 120 BPM, a bar is 2 s, all A4 but the last: a note held 2 s in bar 1, a 16th in bar 2, vel 1 in bar 3, panned left in bar 4; then a low C and a high C held in bars 5 and 6
+test("chippiano: a 25% hammer into a 50% body, fades while held, 16ths are plucked and stop, vel is loudness, pan works", { skip, timeout: 120_000 }, async (t) => {
+  const bar = 384, w = await render({
+    format: "agentloops/1", name: "Chippiano", clock: { bpm: 120 }, mix: { master: "none" }, channels: [{ id: "k", name: "k", sound: "chippiano" }],
+    patterns: [{ id: "p", lengthSteps: 96, notes: { k: [{ start: 0, len: bar, key: 69 }, { start: bar, len: 24, key: 69 }, { start: 2 * bar, len: bar, key: 69, vel: 1 }, { start: 3 * bar, len: bar, key: 69, pan: -0.6 }, { start: 4 * bar, len: bar, key: 36 }, { start: 5 * bar, len: bar, key: 108 }] } }],
+    arrangements: [{ id: "a", clips: [{ ref: "p", start: "1:01" }] }],
+  });
+  const h2 = (from: number, len: number) => level(w, hz(69) * 2, from, len) - level(w, hz(69), from, len);
+  const last = (at: number) => { let i = Math.round((at + 2) * w.rate) - 1; while (i > at * w.rate && Math.abs(w.l[i]) < 0.0005) i--; return i / w.rate - at; };
+  const rms = (x: Float32Array, a: number, b: number) => { let s = 0; for (let i = Math.round(a * w.rate); i < b * w.rate; i++) s += x[i] ** 2; return 10 * Math.log10(s / ((b - a) * w.rate) + 1e-20); };
+  const hammer = h2(0, 0.031), body = h2(0.1, 0.1), held = last(0), short = last(2), vel = rms(w.l, 4, 4.5) - rms(w.l, 0, 0.5), side = rms(w.l, 6, 6.5) - rms(w.r, 6, 6.5);
+  t.diagnostic(`harmonic 2: hammer ${hammer.toFixed(1)} dB, body ${body.toFixed(1)} dB; last sound: held ${(held * 1e3).toFixed(0)} ms (key 36 ${(last(8) * 1e3).toFixed(0)}, key 108 ${(last(10) * 1e3).toFixed(0)}), 16th ${(short * 1e3).toFixed(0)} ms; vel 1 ${vel.toFixed(1)} dB over 0.5; pan -0.6: left ${side.toFixed(1)} dB over right`);
+  assert.ok(hammer > -8, `the hammer is not a 25% pulse: ${hammer}`); assert.ok(body < -40, `the body is not a 50% pulse: ${body}`);
+  assert.ok(held > 0.7 && held < 0.95, `a held note fades out in ${held} s`); assert.ok(short < 0.17, `a 16th rings for ${short} s`);
+  assert.ok(vel > 3 && vel < 4, `vel 1 is ${vel} dB over 0.5`); assert.ok(side > 6, `pan -0.6 is ${side} dB`);
 });
