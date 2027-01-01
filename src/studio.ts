@@ -148,7 +148,7 @@ export async function studio(o: { file: string; port?: number; onClosed?: () => 
       const on = new Set(chs.filter((c) => !c.mute && (!solo || c.solo)).map((c) => c.id));
       const notes = plan.clips.flatMap((c: any) => c.notes).filter((n: any) => on.has(n.ch)).map((n: any) => ({ ch: n.ch, key: n.key, start: n.start, len: n.len, vel: n.vel, pan: n.pan, text: n.text, bend: n.bend }));
       json(res, 200, { name: p.name, bpm: p.clock?.bpm ?? 120, end: Math.max(0, ...plan.clips.map((c: any) => c.start + c.len)), notes, mix: p.mix,
-        channels: chs.map((c) => ({ id: c.id, plugin: c.generator?.plugin, sound: c.sound, gain: c.gain, mix: c.mix, samples: urls[c.id], gate: c.gate })) });
+        channels: chs.map((c) => ({ id: c.id, plugin: c.generator?.plugin, sound: c.sound, gain: c.gain, mix: c.mix, samples: urls[c.id], gate: c.gate, synth: c.synth })) });
     },
     // the browser's half of audio_export: ack = "I am rendering it" (no ack in 10 s and the host goes headless); the upload is the WAV, or JSON {error}
     "POST /api/export/(\\w+)/ack": async (_q, res, m) => { const j = ex.jobs.get(m[1]); if (!j) return json(res, 404, { error: "unknown or expired export" }); j.acked(); json(res, 200, { ok: true }); },

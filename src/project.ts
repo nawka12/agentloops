@@ -53,7 +53,8 @@ export const INSTRUMENT_GEN = { plugin: "script", params: { code: "return ctx.no
 export const pitchName = (k: number) => ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"][k % 12] + Math.floor(k / 12);
 const PROCS = ["fx.gate", "fx.validator", "fx.formatter", "fx.limiter"];
 // channel `sound` (sonification instrument); keep in sync with SOUNDS in ui/sound.ts
-export const SOUNDS = ["auto", "triangle", "sine", "square", "saw", "supersaw", "sub", "chip", "pulse12", "pulse25", "pulse50", "pluck", "bell", "drums", "piano", "chippiano", "sax", "trumpet", "trombone", "epiano", "organ", "upright", "vibes", "brushes", "eguitar", "distguitar", "ebass", "rock", "guitar", "pad", "noise", "strings", "violin", "harp", "glock", "timpani", "choir", "reese", "acid", "wobble", "808", "brass", "flute", "marimba", "heavy", "crunch", "chug", "clean", "pizz", "chop", "growl", "finger", "slap", "ooh", "shout", "synorgan", "whistle", "synchoir", "accordion", "edm", "chipkit", "sample"];
+export const SOUNDS = ["auto", "triangle", "sine", "square", "saw", "supersaw", "sub", "chip", "pulse12", "pulse25", "pulse50", "pluck", "bell", "drums", "piano", "chippiano", "sax", "trumpet", "trombone", "epiano", "organ", "upright", "vibes", "brushes", "eguitar", "distguitar", "ebass", "rock", "guitar", "pad", "noise", "strings", "violin", "harp", "glock", "timpani", "choir", "reese", "acid", "wobble", "808", "brass", "flute", "marimba", "heavy", "crunch", "chug", "clean", "pizz", "chop", "growl", "finger", "slap", "ooh", "shout", "synorgan", "whistle", "synchoir", "accordion", "edm", "chipkit", "sample", "synth"];
+export const WAVES = ["saw", "square", "pulse25", "pulse12", "triangle", "sine", "noise"]; // a `synth` layer's `wave`; keep in sync with synth() in ui/sound.ts
 export const AUDIO_TYPES: Record<string, string> = { ".wav": "audio/wav", ".ogg": "audio/ogg", ".flac": "audio/flac", ".mp3": "audio/mpeg" }; // the files a `sample` channel plays
 /** why `f` can't be a `sample` file (a relative path inside the song's folder: forward slashes, no . or .. segments, an audio extension), or undefined. Pure: whether the file exists is the export's business */
 export function badSamplePath(f: any) {
@@ -63,7 +64,7 @@ export function badSamplePath(f: any) {
   if (f.split("/").some((x) => x === "" || x === "." || x === "..")) return 'must stay inside the song\'s folder (no "..", ".", or empty parts)';
   if (!(f.slice(f.lastIndexOf(".")).toLowerCase() in AUDIO_TYPES)) return `must end in ${Object.keys(AUDIO_TYPES).join(", ")}`;
 }
-export const KITS = ["drums", "brushes", "rock", "edm", "chipkit"], UNPITCHED = [...KITS, "noise", "shout", "sample"], MASTERS = ["limiter", "compressor", "none"]; // the drum kits (their kick ducks), and the song's master stages (ui/sound.ts master())
+export const KITS = ["drums", "brushes", "rock", "edm", "chipkit"], KICKS = [...KITS, "sample"], UNPITCHED = [...KITS, "noise", "shout", "sample"], MASTERS = ["limiter", "compressor", "none"]; // the drum kits (their kick ducks), and the song's master stages (ui/sound.ts master())
 const ptr = (...parts: (string | number)[]) =>
   parts.map((x) => "/" + String(x).replace(/~/g, "~0").replace(/\//g, "~1")).join("");
 
@@ -158,6 +159,7 @@ export function validate(p: any): Err[] {
     if (c.onFail != null && !["stop", "skip"].includes(c.onFail)) err(at("onFail"), `onFail ${JSON.stringify(c.onFail)} is not supported yet`, 'Use "stop" or "skip"');
     if (c.context != null && !["fresh", "persistent", "per-pattern"].includes(c.context)) err(at("context"), `Bad context ${JSON.stringify(c.context)}`, 'Use "fresh", "persistent" or "per-pattern"');
   });
+  channels.forEach((c, i) => c?.synth != null && synthPatch(c, (...k) => ptr("channels", i, "synth", ...k)));
   channels.forEach((c, i) => c?.mix != null && mixChannel(c.mix, (...k) => ptr("channels", i, "mix", ...k))); // after the loop: duckBy may name a later channel
   // the audio mix (ui/sound.ts): a channel's `mix`, and the song's `mix` (master stage, shared delay). Not `mixer`, which routes the agents' frames
   function range(path: string, v: any, lo: number, hi: number, eg: string) {
@@ -168,14 +170,37 @@ export function validate(p: any): Err[] {
     for (const k of Object.keys(o)) if (!keys.includes(k)) err(`${path}${ptr(k)}`, `Unknown setting "${k}"`, `Use ${keys.join(", ")}`);
     return true;
   }
+  function synthPatch(c: any, at: (...k: (string | number)[]) => string) { // ui/sound.ts synth()
+    const s = c.synth, eg = '{"osc": [{"wave": "saw", "voices": 5, "detune": 15}], "filter": {"f": 1800, "env": 2, "decay": 0.2}, "env": {"a": 0.005, "d": 0.3, "s": 0.6, "r": 0.1}}';
+    if (c.sound !== "synth") return err(at(), `synth only works with "sound": "synth" (this channel's sound is ${JSON.stringify(c.sound ?? "auto")})`, 'Set "sound": "synth", or remove synth');
+    if (!only(s, at(), ["osc", "drive", "filter", "env", "level"], eg)) return;
+    range(at("drive"), s.drive, 0, 1, "0.3"); range(at("level"), s.level, 0, 20, "1 (as is) or 2 (6 dB up, for a patch that mix.eq thins)");
+    if (s.osc != null && !(Array.isArray(s.osc) && s.osc.length >= 1 && s.osc.length <= 4)) err(at("osc"), "osc must be an array of 1 to 4 layers", 'e.g. [{"wave": "saw"}, {"wave": "sine", "semi": -12, "gain": 0.5}]');
+    else (s.osc ?? []).forEach((l: any, j: number) => {
+      if (!only(l, at("osc", j), ["wave", "semi", "gain", "voices", "detune", "width"], '{"wave": "saw", "semi": 12, "gain": 0.5}')) return;
+      if (l.wave != null && !WAVES.includes(l.wave)) err(at("osc", j, "wave"), `Unknown wave ${JSON.stringify(l.wave)}`, `Use ${WAVES.join(", ")}`);
+      range(at("osc", j, "semi"), l.semi, -36, 36, "12 (an octave up)"); range(at("osc", j, "gain"), l.gain, 0, 1, "0.5");
+      if (l.voices != null && !(Number.isInteger(l.voices) && l.voices >= 1 && l.voices <= 9)) err(at("osc", j, "voices"), "voices must be a whole number from 1 to 9", "Use e.g. 5");
+      range(at("osc", j, "detune"), l.detune, 0, 100, "15 (cents to each side)"); range(at("osc", j, "width"), l.width, 0, 1, "0.7");
+    });
+    if (s.filter != null && only(s.filter, at("filter"), ["f", "q", "env", "decay", "slope"], '{"f": 1800, "env": 2, "decay": 0.2}')) {
+      range(at("filter", "f"), s.filter.f, 20, 20000, "1800 (Hz)"); range(at("filter", "q"), s.filter.q, 0.1, 20, "0.7 (flat) to 8 (squelch)");
+      range(at("filter", "env"), s.filter.env, 0, 8, "2 (octaves above f at the attack)"); range(at("filter", "decay"), s.filter.decay, 0.005, 10, "0.2 (s)");
+      if (s.filter.slope != null && ![12, 24].includes(s.filter.slope)) err(at("filter", "slope"), "slope must be 12 or 24 (dB per octave)", "Use 12 or 24");
+    }
+    if (s.env != null && only(s.env, at("env"), ["a", "d", "s", "r"], '{"a": 0.005, "d": 0.3, "s": 0.6, "r": 0.1}')) {
+      for (const k of ["a", "d", "r"]) range(at("env", k), s.env[k], 0, 10, "0.1 (s)");
+      range(at("env", "s"), s.env.s, 0, 1, "0.7");
+    }
+  }
   function mixChannel(m: any, at: (...k: (string | number)[]) => string) {
     if (!only(m, at(), ["pan", "eq", "comp", "reverb", "delay", "duck", "duckBy"], '{"pan": -0.3, "reverb": 0.2}')) return;
     range(at("pan"), m.pan, -1, 1, "-0.3 (left) or 0.3 (right)");
     for (const k of ["reverb", "delay", "duck"]) range(at(k), m[k], 0, 1, k === "duck" ? "0.7 (the default for pumped sounds)" : "0.2");
     if (m.duckBy != null) {
       const d = chById.get(m.duckBy);
-      if (!d) err(at("duckBy"), `Unknown channel '${m.duckBy}'`, `Name a drums channel: ${channels.filter((x) => KITS.includes(x.sound)).map((x) => x.id).join(", ") || "none yet"}`);
-      else if (!KITS.includes(d.sound)) err(at("duckBy"), `Channel '${m.duckBy}' is not a drum kit, so it has no kick`, `Name a channel whose sound is ${KITS.join(", ")}`);
+      if (!d) err(at("duckBy"), `Unknown channel '${m.duckBy}'`, `Name a drums channel: ${channels.filter((x) => KICKS.includes(x.sound)).map((x) => x.id).join(", ") || "none yet"}`);
+      else if (!KICKS.includes(d.sound)) err(at("duckBy"), `Channel '${m.duckBy}' is not a drum kit, so it has no kick`, `Name a channel whose sound is ${KICKS.join(", ")} (a sample channel's kick is its key 35 or 36)`);
     }
     if (m.eq != null && only(m.eq, at("eq"), ["highpass", "lowpass", "bands"], '{"highpass": 120, "bands": [{"f": 350, "q": 1, "db": -3}]}')) {
       range(at("eq", "highpass"), m.eq.highpass, 20, 20000, "120");
