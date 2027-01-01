@@ -31,6 +31,22 @@ const ROW = ["#7c3571", "#5c6f7e", "#557a5f", "#476e6b", "#7b556c", "#5a5f80", "
 /** horizontal zoom (Ctrl+wheel): pixels per bar in the Playlist, per step in the Piano Roll */
 const Z = { pl: 132, pr: 30 }, ppl = () => Z.pl / 384; // 384 = BAR (a literal: main.ts is still initializing when this module runs)
 const zoom = (k: "pl" | "pr", lo: number, hi: number) => (e: WheelEvent) => { if (!e.ctrlKey) return; e.preventDefault(); Z[k] = clamp(Math.round(Z[k] * (e.deltaY < 0 ? 1.15 : 1 / 1.15)), lo, hi); paint(); };
+// ---- autoscroll: while playing, a view turns the page when the playhead runs out of it. Scrolling away from the playhead stops that; scrolling back to it, or Play, starts it again ----
+const views: Record<string, { el: HTMLElement; run: string; left: number; on: boolean }> = {};
+let held = false; // a button is down: a page turn would move what is being dragged
+for (const t of ["pointerdown", "pointermove", "pointerup", "pointercancel"] as const) addEventListener(t, (e) => { held = e.buttons !== 0; }, true);
+/** each frame of run `r`: the playhead's tick in the Playlist and in the piano roll's pattern, null where it is not */
+export function autoscroll(r: any, song: number | null, pat: number | null) {
+  if (held) return;
+  for (const [sel, x, label] of [[".pl-scroll", song == null ? null : song * ppl(), PL.label], [".pr-scroll", pat == null ? null : pat / STEP * Z.pr, PR.label]] as const) {
+    const el = x == null ? null : document.querySelector<HTMLElement>(sel), was = views[sel];
+    if (x == null || !el) continue;
+    const w = el.clientWidth - label, at = x - el.scrollLeft, out = at < 0 || at > w;
+    const on = was?.el !== el || (was.run !== r.id && !(r.repeat > 1)) ? true : was.left !== el.scrollLeft ? !out : was.on; // a new view or play (a PAT repeat is not one), the user's scroll, or as before
+    if (on && out) el.scrollLeft = x < w ? 0 : x - 32;
+    views[sel] = { el, run: r.id, left: el.scrollLeft, on };
+  }
+}
 let placed: any = {}; // the clips with their patterns, looked up once per version of the song: every note of a run asks
 export const clipsOf = (): any[] => {
   if (placed.p === S.project) return placed.v;

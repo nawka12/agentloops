@@ -1,19 +1,19 @@
-// The studio's windows: docked as tabs, dragged out to float, dragged to an edge to dock, and remembered. Runs the real UI in headless Chromium over its debugging port.
+// The studio's windows: docked as tabs, dragged out to float, dragged to an edge to dock, and remembered; and the views that follow the playhead. Runs the real UI in headless Chromium over its debugging port.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { copyFileSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
 import { studio } from "../src/studio.ts";
 import { which } from "../src/export.ts";
 
 const chromium = which("chromium", "chromium-browser", "google-chrome", "google-chrome-stable");
 
-test("studio windows dock, tab, float and come back after a reload", { skip: chromium ? false : "chromium is not installed", timeout: 60_000 }, async () => {
+/** the studio on `project` in a browser; `page` runs a function in it, `key` presses a key */
+async function browse(project: any, run: (page: (fn: Function, ...a: any[]) => Promise<any>, key: (k: string) => Promise<any>, ready: () => Promise<void>) => Promise<void>) {
   const dir = mkdtempSync(join(tmpdir(), "alp-windows-test-")), file = join(dir, "song.alp.json");
-  copyFileSync(fileURLToPath(new URL("../examples/demo.alp.json", import.meta.url)), file);
+  writeFileSync(file, JSON.stringify(project));
   const s = await studio({ file, port: 0 });
   const c = spawn(chromium!, ["--headless=new", "--disable-gpu", "--mute-audio", "--no-first-run", "--disable-dev-shm-usage", "--remote-debugging-port=0", `--user-data-dir=${join(dir, "chrome")}`, "--window-size=1400,900", s.url], { stdio: ["ignore", "ignore", "pipe"] });
   const gone = new Promise((r) => c.on("exit", r));
@@ -31,34 +31,69 @@ test("studio windows dock, tab, float and come back after a reload", { skip: chr
     });
     /** until the studio is drawn; `old` marks the page a reload replaces */
     const ready = async () => { while (!(await page(() => !!document.querySelector(".playlist") && !(window as any).old).catch(() => false))) await new Promise((r) => setTimeout(r, 50)); };
-    /** the windows on each side (the tab in front marked *), the floating ones, and whether the Playlist overlaps a dock */
-    const layout = () => page(async () => {
-      await new Promise((r) => setTimeout(r, 120)); // a repaint
-      const side = (d: string) => [...document.querySelectorAll(`.dock.${d} .tab`)].map((t) => t.querySelector("b")!.textContent + (t.getAttribute("aria-selected") === "true" ? "*" : "")).join(" ");
-      const p = document.querySelector(".playlist")!.getBoundingClientRect(), d = [...document.querySelectorAll(".dock")].map((e) => e.getBoundingClientRect());
-      return { left: side("left"), bottom: side("bottom"), right: side("right"), float: [...document.querySelectorAll(".win .tbar b")].map((e) => e.textContent).join(" "), covered: d.some((r) => r.left < p.right - 1 && r.right > p.left + 1 && r.top < p.bottom - 1 && r.bottom > p.top + 1) };
-    });
-    /** drag a title or tab to a point, given as a fraction of the window */
-    const drag = (name: string, fx: number, fy: number) => page(async (name: string, fx: number, fy: number) => {
-      const el = [...document.querySelectorAll(".tab, .tbar")].find((e) => e.querySelector("b")!.textContent === name)!, b = el.getBoundingClientRect(), x = fx * (innerWidth - 1), y = fy * (innerHeight - 1);
-      const ev = (t: Element, type: string, clientX: number, clientY: number) => t.dispatchEvent(new PointerEvent(type, { clientX, clientY, bubbles: true, cancelable: true }));
-      ev(el, "pointerdown", b.left + 9, b.top + 9);
-      ev(document.body, "pointermove", b.left + 40, b.top - 30); ev(document.body, "pointermove", x, y); ev(document.body, "pointerup", x, y);
-    }, name, fx, fy);
     const key = (k: string) => page((k: string) => { document.body.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true })); }, k);
-
     await ready();
-    assert.deepEqual(await layout(), { left: "", bottom: "Channel rack* Piano roll Mixer", right: "Monitor*", float: "", covered: false });
-    await drag("Piano roll", 0.4, 0.3);
-    assert.deepEqual(await layout(), { left: "", bottom: "Channel rack* Mixer", right: "Monitor*", float: "Piano roll", covered: false });
-    await drag("Piano roll", 1, 0.3); await drag("Mixer", 0, 0.5);
-    const want = { left: "Mixer*", bottom: "Channel rack*", right: "Piano roll* Monitor", float: "", covered: false };
-    assert.deepEqual(await layout(), want);
-    await page(() => { (window as any).old = 1; location.reload(); }); await ready();
-    assert.deepEqual(await layout(), want);
-    await key("F11"); assert.equal((await layout()).right, "Piano roll Monitor*", "F11 brings a hidden tab to the front");
-    await key("F11"); assert.equal((await layout()).right, "Piano roll*", "and closes it when it is in front");
+    await run(page, key, ready);
   } finally {
     ws?.close(); c.kill(); await gone; await s.close(); rmSync(dir, { recursive: true, force: true });
   }
-});
+}
+
+test("studio windows dock, tab, float and come back after a reload", { skip: chromium ? false : "chromium is not installed", timeout: 60_000 }, () => browse(JSON.parse(readFileSync(new URL("../examples/demo.alp.json", import.meta.url), "utf8")), async (page, key, ready) => {
+  /** the windows on each side (the tab in front marked *), the floating ones, and whether the Playlist overlaps a dock */
+  const layout = () => page(async () => {
+    await new Promise((r) => setTimeout(r, 120)); // a repaint
+    const side = (d: string) => [...document.querySelectorAll(`.dock.${d} .tab`)].map((t) => t.querySelector("b")!.textContent + (t.getAttribute("aria-selected") === "true" ? "*" : "")).join(" ");
+    const p = document.querySelector(".playlist")!.getBoundingClientRect(), d = [...document.querySelectorAll(".dock")].map((e) => e.getBoundingClientRect());
+    return { left: side("left"), bottom: side("bottom"), right: side("right"), float: [...document.querySelectorAll(".win .tbar b")].map((e) => e.textContent).join(" "), covered: d.some((r) => r.left < p.right - 1 && r.right > p.left + 1 && r.top < p.bottom - 1 && r.bottom > p.top + 1) };
+  });
+  /** drag a title or tab to a point, given as a fraction of the window */
+  const drag = (name: string, fx: number, fy: number) => page(async (name: string, fx: number, fy: number) => {
+    const el = [...document.querySelectorAll(".tab, .tbar")].find((e) => e.querySelector("b")!.textContent === name)!, b = el.getBoundingClientRect(), x = fx * (innerWidth - 1), y = fy * (innerHeight - 1);
+    const ev = (t: Element, type: string, clientX: number, clientY: number) => t.dispatchEvent(new PointerEvent(type, { clientX, clientY, bubbles: true, cancelable: true }));
+    ev(el, "pointerdown", b.left + 9, b.top + 9);
+    ev(document.body, "pointermove", b.left + 40, b.top - 30); ev(document.body, "pointermove", x, y); ev(document.body, "pointerup", x, y);
+  }, name, fx, fy);
+
+  assert.deepEqual(await layout(), { left: "", bottom: "Channel rack* Piano roll Mixer", right: "Monitor*", float: "", covered: false });
+  await drag("Piano roll", 0.4, 0.3);
+  assert.deepEqual(await layout(), { left: "", bottom: "Channel rack* Mixer", right: "Monitor*", float: "Piano roll", covered: false });
+  await drag("Piano roll", 1, 0.3); await drag("Mixer", 0, 0.5);
+  const want = { left: "Mixer*", bottom: "Channel rack*", right: "Piano roll* Monitor", float: "", covered: false };
+  assert.deepEqual(await layout(), want);
+  await page(() => { (window as any).old = 1; location.reload(); }); await ready();
+  assert.deepEqual(await layout(), want);
+  await key("F11"); assert.equal((await layout()).right, "Piano roll Monitor*", "F11 brings a hidden tab to the front");
+  await key("F11"); assert.equal((await layout()).right, "Piano roll*", "and closes it when it is in front");
+}));
+
+test("the Playlist and the piano roll follow the playhead until the user scrolls away", { skip: chromium ? false : "chromium is not installed", timeout: 60_000 }, () => browse({
+  clock: { bpm: 480 }, channels: [{ id: "a", generator: { plugin: "script", params: { code: "return 'x';" } } }], // a bar is half a second
+  patterns: [{ id: "p", lengthSteps: 64, notes: { a: [0, 1, 2, 3].map((b) => ({ start: b * 384, len: 96, key: 60 })) } }],
+  arrangements: [{ id: "main", clips: [0, 1, 2].map((i) => ({ ref: "p", start: i * 1536, len: 1536 })) }],
+}, async (page, key) => {
+  /** watch until `until` ms have passed: how far the playhead got out of each view, and where each view was scrolled to */
+  const watch = (until: number) => page(async (until: number) => {
+    const out = { pl: 0, pr: 0 }, at = { pl: [0], pr: [0] }, end = performance.now() + until;
+    while (performance.now() < end) {
+      await new Promise((r) => requestAnimationFrame(r));
+      for (const [k, head, label] of [["pl", ".ph.song:not(.ph-head)", ".pl-labels"], ["pr", ".ph.pat", ".pr-keys"]] as const) {
+        const v = document.querySelector(`.${k}-scroll`)!, h = document.querySelector(head)?.getBoundingClientRect();
+        if (!h?.width || !document.body.classList.contains("running")) continue;
+        out[k] = Math.max(out[k], document.querySelector(label)!.getBoundingClientRect().right - h.left, h.left - v.getBoundingClientRect().right);
+        if (at[k].at(-1) !== Math.round(v.scrollLeft)) at[k].push(Math.round(v.scrollLeft));
+      }
+    }
+    return { out, at };
+  }, until);
+  await key("F7"); await key("l"); await key(" "); // the piano roll in front, SONG, Play: 12 bars in 6 s
+  const a = await watch(5000);
+  assert.ok(a.out.pl <= 2 && a.out.pr <= 2, `the playhead stays in view: ${JSON.stringify(a)}`);
+  assert.ok(a.at.pl.length === 2 && a.at.pr.length >= 5, `a page at a time, and back when the pattern starts over: ${JSON.stringify(a.at)}`);
+  await watch(1800); // to the end
+  await key(" "); await watch(600);
+  await page(() => { document.querySelector(".pl-scroll")!.scrollLeft = 700; }); // ahead of the playhead, which then arrives and passes
+  const b = await watch(5000);
+  assert.ok(b.at.pl.length === 2 && b.at.pl[1] === 700 && b.out.pl > 50, `scrolled away, the Playlist stays: ${JSON.stringify(b)}`);
+  assert.ok(b.out.pr <= 2, `and the piano roll, not touched, still follows: ${JSON.stringify(b)}`);
+}));

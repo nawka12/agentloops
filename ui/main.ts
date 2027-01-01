@@ -2,7 +2,7 @@
 // One global store S, re-rendered from the root on every change (Preact diffs it, so focus and drags survive). Gesture state lives in module variables.
 import { h, render } from "preact";
 import htm from "htm";
-import { Mixer, Monitor, Piano, Playlist, Rack, Tracer, clipsOf, selChannel } from "./panels.ts";
+import { Mixer, Monitor, Piano, Playlist, Rack, Tracer, autoscroll, clipsOf, selChannel } from "./panels.ts";
 import { Browser, ChannelWin, LoopPop, Menu, Picker, SlotEditor, loadCatalog, loadSongs, menu, openLoop, openPicker, newPattern, patternMenu } from "./make.ts";
 import { blip, chime, click, preload, renderWav, setMetro, setOn, setVol, songMix, sound, heard, hush, stopAll, unlock, voiceEnd, voiceStart } from "./sound.ts";
 
@@ -552,6 +552,7 @@ function tick() {
   requestAnimationFrame(tick);
   if (!S.project) return;
   const r: Run = S.run, { t, stalled } = head(), cp = curPattern(), { pat, rel } = relTick(r, t, { pat: cp?.id }), de = document.documentElement;
+  if (r.id && r.running) autoscroll(r, r.pattern ? null : t, pat === cp?.id ? rel : null); // first: it reads the layout before the writes below
   de.style.setProperty("--ph", String(t));
   de.style.setProperty("--php", String(rel));
   document.body.classList.toggle("running", r.running);

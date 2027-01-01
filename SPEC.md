@@ -472,7 +472,7 @@ The app is a single window with dockable, detachable panels and FL-style shortcu
 ```
 
 ### 6.2 Interaction rules
-- **FL's window model.** The Playlist fills the middle. Channel Rack, Piano Roll, Mixer, Tracer, Monitor and Browser dock around it (left, bottom or right; several on one side are tabs) or float over it, and F5–F11 toggle them.
+- **FL's window model.** The Playlist fills the middle. Channel Rack, Piano Roll, Mixer, Tracer, Monitor and Browser dock around it (left, bottom or right; several on one side are tabs) or float over it, and F5–F11 toggle them. The Playlist and the Piano Roll follow the playhead a page at a time; scrolling away from it stops that until you scroll back or press Play.
 - **FL's mouse grammar everywhere.**
   - **Left-click** draws or places (a step, a note, or a clip of the selected pattern), and **right-click** deletes.
   - **Drag** moves, **dragging the right edge** resizes, and **Shift+drag** box-selects.
