@@ -419,7 +419,7 @@ const SUSTAIN: Record<string, Sus> = {
   },
 };
 /** `synth`: the channel's own patch (validated in src/project.ts; every field optional). Oscillator layers (unison voices spread evenly over ±detune cents and ±width of the stereo field)
- *  -> drive (tanh, per note) -> a lowpass that starts `env` octaves above `f` and falls to it -> an ADSR. vel is loudness, 0.5 as is. Not pumped and dry unless the channel's `mix` says so */
+ *  -> drive (tanh, per note) -> an ADSR -> a lowpass that starts `env` octaves above `f` and falls to it (after the ADSR, so it also rounds off the corners of a fast attack or release, which tick on a dark patch). vel is loudness, 0.5 as is. Not pumped and dry unless the channel's `mix` says so */
 export type Patch = { osc?: { wave?: string; semi?: number; gain?: number; voices?: number; detune?: number; width?: number }[]; drive?: number; filter?: { f?: number; q?: number; env?: number; decay?: number; slope?: number }; env?: { a?: number; d?: number; s?: number; r?: number }; level?: number };
 const DUTY: Record<string, number> = { pulse12: 0.125, pulse25: 0.25 };
 function synth(r: Rig, o: Patch, key: number, t: number, lvl: number, vel: number): Voice {
@@ -434,6 +434,9 @@ function synth(r: Rig, o: Patch, key: number, t: number, lvl: number, vel: numbe
     s.start(t + (voices > 1 ? 0.003 * (rnd() + 1) : 0)); oscs.push(s); // unison voices start up to 6 ms apart, so they don't begin in phase
   }
   if (o.drive) { const pre = gain(r, o.drive), ws = r.c.createWaveShaper(), post = gain(r, 1 / Math.tanh(3 * o.drive)); ws.curve = TANH; ws.oversample = "2x"; head.connect(pre); pre.connect(ws); ws.connect(post); head = post; }
+  const { a = 0.005, d = 0.2, s = 0.7, r: rel = 0.1 } = o.env ?? {}, peak = Math.max(0.0002, 0.2 * lvl * vel * 2 * (o.level ?? 1)), g = gain(r, 0);
+  g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(peak, t + Math.max(0.001, a)); if (s < 1) g.gain.setTargetAtTime(Math.max(0.0001, peak * s), t + Math.max(0.001, a), Math.max(0.001, d / 3));
+  head.connect(g); head = g;
   if (o.filter) {
     const { f = 2000, q = 0.7, env = 0, decay = 0.2, slope = 12 } = o.filter;
     for (let i = 0; i < slope / 12; i++) {
@@ -442,10 +445,8 @@ function synth(r: Rig, o: Patch, key: number, t: number, lvl: number, vel: numbe
       head.connect(lp); head = lp;
     }
   }
-  const { a = 0.005, d = 0.2, s = 0.7, r: rel = 0.1 } = o.env ?? {}, peak = Math.max(0.0002, 0.2 * lvl * vel * 2 * (o.level ?? 1)), g = gain(r, 0);
-  g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(peak, t + Math.max(0.001, a)); if (s < 1) g.gain.setTargetAtTime(Math.max(0.0001, peak * s), t + Math.max(0.001, a), Math.max(0.001, d / 3));
-  head.connect(g); g.connect(r.out);
-  return { g, oscs, rel: Math.max(0.005, rel), hold: s < 1 ? undefined : [t + Math.max(0.001, a), peak] };
+  head.connect(r.out);
+  return { g, oscs, rel: Math.max(0.005, rel), hold: [t + Math.max(0.001, a), peak, Math.max(0.0001, peak * s), Math.max(0.001, d / 3)] };
 }
 /** start a sustained tone at t; returns its gain and sources so the caller can release it */
 function sustain(r: Rig, kind: string, key: number, t: number, lvl: number, vel: number, p = 0, dur = 0, bpm = 120, text?: string) {
@@ -511,7 +512,7 @@ function sampled(r: Rig, kind: string, key: number, t: number, lvl: number, vel:
   const v = Math.max(0.0002, (dead ? SAMPLED[s.dead!].peak * 1.6 : s.peak) * lvl * (0.5 + vel)), a = Math.max(0.005, (s.swell ?? 0) * (1 - vel)); // vel 0.5 is unity; a dead note (vel < 0.4) still sounds at about mf
   src.buffer = b; src.playbackRate.value = 2 ** ((k - root + (s.takes ? Math.sign(p) * 0.04 : 0)) / 12); bendOn(r, src.detune); if (s.loop) { src.loop = true; [src.loopStart, src.loopEnd] = s.loop; }
   g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(v, t + a);
-  const decay = dead ? 0.015 : s.choke && dur && dur < 0.25 ? s.choke : 0; // a decaying note has no level to hold, so release() holds whatever it has reached (cancelAndHoldAtTime)
+  const decay = dead ? 0.015 : s.choke && dur && dur < 0.25 ? s.choke : 0; // release() works out the level a decaying note has reached
   if (decay) g.gain.setTargetAtTime(0.0001, t + a, decay);
   if (s.leslie) { // the rotor: one LFO moves the level ±10% and the pan ±0.45, like `synorgan`
     const lfo = osc(r, "sine", 0.8), td = gain(r, 0.1), pd = gain(r, 0.45), tr = gain(r, 0.9), pn = pan(r, 0);
@@ -522,14 +523,15 @@ function sampled(r: Rig, kind: string, key: number, t: number, lvl: number, vel:
   // ponytail: the same recording, detuned and delayed; real second takes if it still sounds narrow
   if (s.takes && p) { const d = r.c.createDelay(0.02); d.delayTime.value = Math.random() * 0.008; g.connect(d); d.connect(r.out); } else g.connect(r.out);
   src.start(t);
-  return { g, oscs, rel: s.rel, hold: decay ? undefined : [t + a, v] as [number, number] };
+  return { g, oscs, rel: s.rel, hold: decay ? [t + a, v, 0.0001, decay] : [t + a, v] } as Voice;
 }
 /** release at `at` (≥ now): hold whatever the envelope is doing at that moment, then fade. Offline, `at` is far ahead of the attack.
- *  `hold` is the envelope's last event [time, level]: past it, cancelAndHoldAtTime adds no event, so without it the fade would start back at that event and run across the whole note. */
-type Voice = { g: GainNode; oscs: AudioScheduledSourceNode[]; rel: number; hold?: [number, number] };
+ *  `hold` is the envelope's last event [time, level], plus [target, time constant] if it decays from there (setTargetAtTime). Past it the level is worked out here: cancelAndHoldAtTime adds no event
+ *  after a ramp (the fade would start back at that event and run across the whole note), and after a decay Chromium drops to silence at once, a click on every note. */
+type Voice = { g: GainNode; oscs: AudioScheduledSourceNode[]; rel: number; hold?: [at: number, level: number, to?: number, tau?: number] };
 const release = (v: Voice, now: number, at: number) => {
   const g: any = v.g.gain;
-  if (v.hold && at >= v.hold[0]) { g.cancelScheduledValues(at); g.setValueAtTime(v.hold[1], at); }
+  if (v.hold && at >= v.hold[0]) { const [t0, x, to = x, tau = 1] = v.hold; g.cancelScheduledValues(at); g.setValueAtTime(to + (x - to) * Math.exp((t0 - at) / tau), at); }
   else if (g.cancelAndHoldAtTime) g.cancelAndHoldAtTime(at);
   else { g.cancelScheduledValues(Math.max(now, at)); g.setValueAtTime(Math.max(0.0001, g.value), Math.max(now, at)); } // ponytail: older engines jump to the current level
   g.exponentialRampToValueAtTime(0.0001, at + v.rel); v.oscs.forEach((x) => x.stop(at + v.rel + 0.05));

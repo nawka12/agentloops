@@ -12,7 +12,7 @@ import { validate } from "../src/project.ts";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const skip = which("chromium", "chromium-browser", "google-chrome", "google-chrome-stable") ? false : "chromium is not installed";
-const song = (channels: any[], notes: any = {}) => ({ format: "agentloops/1", name: "Synth", clock: { bpm: 120 }, mix: { master: "none" }, channels, patterns: [{ id: "p", lengthSteps: 96, notes }], arrangements: [{ id: "a", clips: [{ ref: "p", start: "1:01" }] }] });
+const song = (channels: any[], notes: any = {}) => ({ format: "agentloops/1", name: "Synth", clock: { bpm: 120 }, mix: { master: "none" }, channels, patterns: [{ id: "p", lengthSteps: 112, notes }], arrangements: [{ id: "a", clips: [{ ref: "p", start: "1:01" }] }] });
 const ch = (id: string, extra: any) => ({ id, name: id, sound: "synth", ...extra });
 
 test("validator: a synth patch has known fields in range, on a synth channel", () => {
@@ -29,14 +29,15 @@ test("validator: duckBy may name a sample channel, still not a melodic one", () 
   assert.deepEqual(v("sample", { samples: { "36": "k.wav" } }), []); assert.equal(v("piano").length, 1);
 });
 
-// 120 BPM: a bar is 2 s. Bar 1: a centred sine patch. Bar 2: seven wide saws. Bar 3: the same saw, filtered to 300 Hz. Bar 4: vel 1. Bar 5: a held sine, ducked by a silent sample kick on beat 3
+// 120 BPM: a bar is 2 s. Bar 1: a centred sine patch. Bar 2: seven wide saws. Bar 3: the same saw, filtered to 300 Hz. Bar 4: vel 1. Bar 5: a held sine, ducked by a silent sample kick on beat 3.
+// Bar 7: a sine that decays to half, released at 92% of a 1 s note: it must fade, not jump
 test("synth: pitch and layers, unison width, filter, vel, and a sample kick ducks it", { skip, timeout: 120_000 }, async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "alp-synth-test-")), file = join(dir, "song.alp.json"), hush = Buffer.alloc(44 + 2000);
   hush.write("RIFF", 0); hush.writeUInt32LE(2036, 4); hush.write("WAVEfmt ", 8); hush.writeUInt32LE(16, 16); hush.writeUInt16LE(1, 20); hush.writeUInt16LE(1, 22); hush.writeUInt32LE(44100, 24); hush.writeUInt32LE(88200, 28); hush.writeUInt16LE(2, 32); hush.writeUInt16LE(16, 34); hush.write("data", 36); hush.writeUInt32LE(2000, 40);
   writeFileSync(join(dir, "k.wav"), hush);
   const env = { a: 0.002, s: 1, r: 0.02 }, sine = { osc: [{ wave: "sine", semi: 12 }], env }, n = (bar: number, o: any = {}) => [{ start: `${bar}:01`, len: 384, key: 57, ...o }];
-  writeFileSync(file, JSON.stringify(song([ch("sine", { synth: sine }), ch("wide", { synth: { osc: [{ voices: 7, detune: 20, width: 1 }], env } }), ch("dark", { synth: { filter: { f: 300, slope: 24 }, env } }), ch("saw", { synth: { env } }), ch("loud", { synth: sine }), ch("held", { synth: sine, mix: { duck: 1, duckBy: "k" } }), { id: "k", name: "k", sound: "sample", samples: { "36": "k.wav" } }],
-    { sine: n(1), wide: n(2), dark: n(3), loud: n(4, { vel: 1 }), held: n(5), k: [{ start: "5:09", key: 36 }], saw: n(6) })));
+  writeFileSync(file, JSON.stringify(song([ch("sine", { synth: sine }), ch("wide", { synth: { osc: [{ voices: 7, detune: 20, width: 1 }], env } }), ch("dark", { synth: { filter: { f: 300, slope: 24 }, env } }), ch("saw", { synth: { env } }), ch("loud", { synth: sine }), ch("held", { synth: sine, mix: { duck: 1, duckBy: "k" } }), { id: "k", name: "k", sound: "sample", samples: { "36": "k.wav" } }, ch("fall", { synth: { ...sine, env: { a: 0.002, d: 0.2, s: 0.5, r: 0.1 } } })],
+    { sine: n(1), wide: n(2), dark: n(3), loud: n(4, { vel: 1 }), held: n(5), k: [{ start: "5:09", key: 36 }], saw: n(6), fall: n(7, { len: 192 }) })));
   const client = new Client({ name: "claude-code", version: "0.0.0" });
   await client.connect(new StdioClientTransport({ command: process.execPath, args: ["--disable-warning=ExperimentalWarning", join(root, "src/cli.ts"), "mcp", "--project", file, "--scope", "edit"] }));
   try {
@@ -46,6 +47,10 @@ test("synth: pitch and layers, unison width, filter, vel, and a sample kick duck
     let up = 0; for (let i = 0.2; i < 1.2; i += 1 / 44100) if (at(i, 0) < 0 && at(i + 1 / 44100, 0) >= 0) up++;
     const side = (a: number) => rms(a, a + 1, (i) => at(i, 0) - at(i, 1)) / rms(a, a + 1, (i) => at(i, 0) + at(i, 1)), edge = (a: number) => rms(a, a + 1, (i) => at(i, 0) - at(i - 1 / 44100, 0)) / rms(a, a + 1);
     const duck = rms(9.005 + 0.012, 9.04) / rms(8.3, 8.8);
+    let jump = 0; for (let i = 12.5; i < 13.2; i += 1 / 44100) jump = Math.max(jump, Math.abs(at(i, 0) - at(i - 1 / 44100, 0)));
+    const held = rms(12.7, 12.9), fade = rms(12.925, 12.945) / held;
+    assert.ok(jump < held * 0.1, `no click at the release: a step of ${jump.toFixed(4)} on a level of ${held.toFixed(4)}`); // a 440 Hz sine's own steepest step is 0.09 of its rms
+    assert.ok(fade > 0.1 && fade < 0.9, `the release fades: ${fade.toFixed(2)}`);
     t.diagnostic(`sine ${up} Hz, side/mid: sine ${side(0.3).toFixed(4)} wide ${side(2.3).toFixed(2)}, treble: dark ${edge(4.3).toFixed(3)} saw ${edge(10.3).toFixed(3)}, vel 1 / 0.5 ${(rms(6.3, 7.3) / rms(0.3, 1.3)).toFixed(2)}, ducked to ${duck.toFixed(3)}`);
     assert.ok(Math.abs(up - 440) <= 1, `key 57 an octave up is 440 Hz: ${up}`);
     assert.ok(side(0.3) < 0.001, "one voice is mono"); assert.ok(side(2.3) > 0.2, "unison is wide");
