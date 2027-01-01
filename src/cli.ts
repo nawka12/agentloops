@@ -66,6 +66,7 @@ export function score(p: any, onlyPattern?: string): string {
       return (pat?.name ?? c.ref) + (lp ? ` ⟳${lp.until ? ` until ${lp.until}` : ""}${lp.max ? `, max ${lp.max}` : ""}` : "");
     };
     const tracks: string[] = (a.tracks ?? [{ name: "Main" }]).map((t: any) => t.name);
+    for (const c of a.clips ?? []) while (tracks.length <= (c.track ?? 0) && tracks.length < 999) tracks.push(`Track ${tracks.length + 1}`); // a clip on a track the song doesn't name keeps its own line
     for (const c of a.clips ?? []) {
       const t = tracks[c.track ?? 0] ?? tracks[0];
       (cells[t] ??= [])[bars(c)] = label(c);

@@ -1,7 +1,7 @@
 /* AgentLoops Studio: FL's vocabulary (slate windows over a playlist, LED greens, amber LCDs), drawn from scratch. */
 :root {
   color-scheme: dark;
-  --desk: #1d2226; --pl: #283035; --win: #333a40; --well: #191d20; --raised: #3e474e; --line: #454f57; --edge: #0f1214;
+  --desk: #1d2226; --pl: #2f3f48; --win: #333a40; --well: #191d20; --raised: #3e474e; --line: #454f57; --edge: #0f1214;
   --text: #dfe5e9; --muted: #8e99a1; --led: #93e04a; --amber: #ffa53a; --lcd: #0b0e10; --teal: #4fd1c1; --red: #ef5a4f;
   --title: linear-gradient(#5a646c, #48525a);
   font: 13px/1.3 "Barlow Semi Condensed", "Roboto Condensed", "Noto Sans", system-ui, sans-serif; font-stretch: 90%; font-variant-numeric: tabular-nums;
@@ -66,14 +66,16 @@ select { background: var(--well); border: 1px solid var(--edge); border-radius: 
 /* ---- shared: rulers and playheads (driven by --ph / --php from requestAnimationFrame) ---- */
 .ruler { display: flex; height: 18px; background: #2f363b; border-bottom: 1px solid var(--edge); color: var(--muted); font-size: 11px; position: sticky; top: 0; z-index: 2; }
 .ruler span { flex: 0 0 var(--bw); padding-left: 4px; border-left: 1px solid #4a535a; }
-.pl-ruler { height: 30px; } /* bar numbers on top, marker flags in the lane below */
-.pl-ruler span { line-height: 18px; }
+.pl-ruler { height: 30px; background: #1e2a32; } /* bar numbers on top, marker flags in the lane below */
+.pl-ruler span { line-height: 18px; border-left-color: #3a4a54; } .pl-ruler span:nth-child(4n + 1) { color: var(--text); font-weight: 700; border-left-color: #6b7c87; }
 .songpos { position: absolute; top: 0; width: 12px; height: 9px; margin-left: -6px; background: var(--amber); clip-path: polygon(0 0, 100% 0, 50% 100%); z-index: 3; }
 .pos-line { background: var(--amber); opacity: .55; }
 .marker { position: absolute; top: 18px; height: 12px; max-width: 16ch; padding: 0 5px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 10px; line-height: 10px; color: #1c1308; background: #ffa53ad9; border: 0; border-left: 2px solid var(--amber); border-radius: 0 2px 2px 0; box-shadow: none; }
 .mk-line { position: absolute; top: 0; bottom: 0; width: 1px; background: #ffa53a77; pointer-events: none; z-index: 1; }
 .ph { position: absolute; top: 0; bottom: 0; left: 0; width: 2px; background: var(--led); box-shadow: 0 0 8px var(--led); pointer-events: none; z-index: 3; display: none; }
-.ph.song { transform: translateX(calc(var(--ph) * var(--plppt) * 1px)); display: block; }
+.ph.song { transform: translateX(calc(var(--ph) * var(--plppt) * 1px)); display: block; will-change: transform; } /* its own layer: moving it does not redraw the clips */
+.ph.song:not(.ph-head)::before { content: ""; position: absolute; inset: 0 100% 0 auto; width: 14px; background: inherit; mask-image: linear-gradient(90deg, transparent, #0007); } /* the glow trails behind */
+.ph-head::before { content: ""; position: absolute; top: 0; left: -6px; width: 14px; height: 10px; background: inherit; clip-path: polygon(0 0, 100% 0, 50% 100%); }
 .ph.pat { transform: translateX(calc(var(--php) * var(--prppt) * 1px)); }
 body.ph-here .ph.pat { display: block; }
 body:not(.running) .ph { opacity: .45; box-shadow: none; }
@@ -87,20 +89,32 @@ body.stalled .ph { background: var(--amber); box-shadow: 0 0 10px var(--amber); 
 .pl-head { display: flex; gap: 8px; align-items: center; padding: 3px 10px; background: var(--title); border-bottom: 1px solid var(--edge); font-size: 12px; }
 .pl-head .sub { color: #c3ccd2; } .pl-head kbd { margin-left: auto; font: inherit; opacity: .7; }
 .pl-scroll { flex: 1; overflow: auto; display: flex; min-height: 0; }
-.pl-labels { flex: 0 0 112px; position: sticky; left: 0; z-index: 4; background: #353d43; padding-top: 30px; border-right: 1px solid var(--edge); }
-.tlabel { display: flex; align-items: center; padding: 0 8px; font-size: 12px; border-bottom: 1px solid var(--edge); background: linear-gradient(90deg, #3d464d, #353d43); }
+.pl-labels { flex: 0 0 112px; min-width: 0; position: sticky; left: 0; z-index: 4; background: #26323a; border-right: 1px solid var(--edge); }
+.pl-labels::before { content: ""; display: block; position: sticky; top: 0; z-index: 1; height: 30px; background: #1e2a32; border-bottom: 1px solid var(--edge); } /* the corner beside the ruler */
+.tlabel { padding: 3px 8px; font-size: 12px; font-weight: 600; color: #fff; text-shadow: 0 1px 1px #0009; overflow: hidden; border-bottom: 1px solid #1a252c; background: linear-gradient(color-mix(in srgb, var(--tc) 94%, white), var(--tc) 30%, color-mix(in srgb, var(--tc) 86%, black)); box-shadow: inset 0 1px #ffffff1f; }
+.tlabel { position: relative; } .tlabel span { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } .tlabel .led { position: absolute; right: 9px; bottom: 5px; width: 10px; height: 10px; }
+.tlabel.blank { background: #2b3840; box-shadow: none; }
+.tlabel.on { box-shadow: inset -5px 0 #f1f4f6; } /* a clip on this track is playing */
 .pl-main { position: relative; flex: none; }
-.pl-grid { position: relative; cursor: crosshair;
-  background: repeating-linear-gradient(180deg, transparent 0 calc(var(--th) - 1px), #1e2428 calc(var(--th) - 1px) var(--th)),
-    repeating-linear-gradient(90deg, #ffffff10 0 1px, transparent 1px calc(var(--bw) / 4)), repeating-linear-gradient(90deg, #00000000 0 var(--bw), #00000022 var(--bw) calc(var(--bw) * 2)),
-    repeating-linear-gradient(90deg, #5a646c 0 1px, transparent 1px var(--bw)); }
-.clip { position: absolute; display: flex; flex-direction: column; border-radius: 3px; background: linear-gradient(#6a7f8d, #4f616d); border: 1px solid #9fb6c4; color: #f3f7f9; overflow: hidden; cursor: grab; box-shadow: 0 1px 3px #0007; }
+.pl-grid { position: relative; isolation: isolate; cursor: crosshair; /* shaded every 4 bars; lines at tracks, bars and beats */
+  background: repeating-linear-gradient(180deg, #ffffff0a 0 1px, transparent 1px calc(var(--th) - 1px), #1d2a32 calc(var(--th) - 1px) var(--th)),
+    repeating-linear-gradient(90deg, #17232b 0 1px, transparent 1px var(--bw)), repeating-linear-gradient(90deg, #17232b66 0 1px, transparent 1px calc(var(--bw) / 4)),
+    repeating-linear-gradient(90deg, transparent 0 calc(var(--bw) * 4), #0000002b calc(var(--bw) * 4) calc(var(--bw) * 8)); }
+.clip { position: absolute; display: flex; flex-direction: column; background: color-mix(in srgb, var(--tc) 42%, #1f2a31e6); border: 1px solid color-mix(in srgb, var(--tc) 45%, #0c1318); color: #eef2f4; overflow: hidden; cursor: grab; }
 .clip::after { content: ""; position: absolute; top: 0; right: 0; bottom: 0; width: 7px; cursor: ew-resize; }
-.clip header { font-size: 12px; font-weight: 700; padding: 1px 6px; background: #0000002e; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.clip .loop { color: #ffe1ae; margin-left: 6px; font-weight: 400; }
-.clip .wave { display: grid; padding: 1px 4px; gap: 0; font-size: 10px; line-height: 11px; overflow: hidden; }
-.clip .wave span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; border-left: 2px solid var(--c); padding-left: 3px; color: #e9eef1; }
-.clip.live { border-color: var(--led); box-shadow: 0 0 0 1px var(--led), 0 0 12px #93e04a55; }
+.clip header { flex: none; font-size: 11px; line-height: 14px; padding: 0 4px; background: color-mix(in srgb, var(--tc) 55%, #56626a); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.clip header::before { content: ""; display: inline-block; width: 7px; height: 8px; margin-right: 4px; border: 1px solid; border-left-width: 3px; opacity: .75; }
+.clip-rows { display: contents; } .clip-rows:hover .clip header { filter: brightness(1.15); }
+.clip .loop { color: #ffe1ae; margin-left: 6px; }
+.clip .body { position: relative; flex: 1; min-height: 0; }
+.mini { position: absolute; top: 0; left: 0; height: 100%; overflow: visible; } .mini path { fill: none; stroke: color-mix(in srgb, var(--c) 45%, #f0ecf2); stroke-width: 2px; vector-effect: non-scaling-stroke; }
+.mini path.wv { fill: color-mix(in srgb, var(--c) 35%, #f0ecf2); stroke: color-mix(in srgb, var(--c) 35%, #f0ecf2); stroke-width: .7px; } /* the stroke keeps a line through silence */
+.mini:has(+ .wave) { opacity: .3; } /* under an agent's text */
+.clip .wave { position: relative; display: grid; padding: 1px 4px; font-size: 10px; line-height: 12px; }
+.clip .wave span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; border-left: 2px solid var(--c); padding-left: 3px; }
+.clip.split header { position: absolute; inset: 0 0 auto; z-index: 1; font-size: 10px; line-height: 11px; background: none; } /* clips sharing a row: the title sits on the notes */
+.clip.quiet { filter: grayscale(1); opacity: .5; }
+.clip.live { border-color: var(--led); }
 .clip.drag { opacity: .85; cursor: grabbing; z-index: 5; }
 
 /* ---- channel rack ---- */

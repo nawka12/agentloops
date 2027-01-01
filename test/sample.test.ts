@@ -191,3 +191,25 @@ test("sample: gate ends a note at its length; without it the file plays whole", 
   assert.ok(Math.abs(open - 0.5) < 0.01 && Math.abs(openLong - 0.5) < 0.01, "ungated: the whole file, as before");
   assert.ok(gated > 0.1 && gated < 0.18, `gated: a 16th ends after ${gated} s`); assert.ok(Math.abs(gatedLong - 0.5) < 0.01, "a note longer than the file ends with it");
 });
+
+test("the Playlist's waveform: a file's outline, its length at the key that plays it, null until it has loaded", async () => {
+  (globalThis as any).window ??= globalThis;
+  const { outline, waveOf } = await import("../ui/sound.ts");
+  const sr = 1000, left = new Float32Array(1000), right = new Float32Array(1000); left[505] = 0.5; right[905] = -0.25; // a second of silence, a click up on the left, a smaller one down on the right
+  const buf = { duration: 1, length: 1000, sampleRate: sr, numberOfChannels: 2, getChannelData: (c: number) => (c ? right : left) };
+  const w = outline(buf), pts = w.d.slice(1, -1).split("L").map((p) => p.split(" ").map(Number));
+  assert.deepEqual([w.bins, w.secs, pts.length], [100, 1, 200]);
+  assert.deepEqual(pts.filter(([, y]) => y), [[50, -100], [90, 50]], "the loudest sample is full height, up is negative y, and both channels count");
+  const was = globalThis.fetch; let decoding = 0;
+  (globalThis as any).OfflineAudioContext = class { async decodeAudioData() { assert.equal(++decoding, 1, "one file at a time"); await new Promise((r) => setTimeout(r, 5)); decoding--; return buf; } };
+  globalThis.fetch = (async (u: string) => new Response(u.includes("gone") ? null : "x", { status: u.includes("gone") ? 404 : 200 })) as any;
+  try {
+    const m = { "60": "/api/file/a.wav?v=1", "72": "/api/file/gone.wav?v=1", "84": "/api/file/b.wav?v=1" }, got: number[] = [], all = () => [60, 72, 84].map((k) => waveOf(m, k, () => got.push(k)));
+    assert.deepEqual(all(), [null, null, null]);
+    for (let i = 0; i < 100 && got.length < 2; i++) await new Promise((r) => setTimeout(r, 5));
+    assert.deepEqual(got, [60, 84], "a missing file does not stop the next one");
+    assert.deepEqual(all().map((x) => x?.secs), [1, undefined, 1]);
+    assert.equal(waveOf(m, 48, () => {})!.secs, 2, "an octave down plays twice as long");
+    assert.equal(waveOf(undefined, 60, () => {}), null);
+  } finally { globalThis.fetch = was; delete (globalThis as any).OfflineAudioContext; }
+});

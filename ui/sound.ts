@@ -492,6 +492,36 @@ function fileOf(kind: string, key: number, vel: number, text?: string, samples?:
   const f = KITS.includes(kind) ? CYMBAL[key] : undefined;
   return f && (soft ? `${f}-p` : f);
 }
+/** a recording's outline: an SVG path `bins` wide and ±100 high (its loudest sample), and how long it lasts */
+export type Wave = { d: string; bins: number; secs: number };
+/** the outline of some audio, 100 points a second: the highest sample of each point forward, the lowest back */
+export function outline(b: Pick<AudioBuffer, "duration" | "length" | "numberOfChannels" | "getChannelData">): Wave {
+  const bins = Math.max(24, Math.ceil(b.duration * 100)), hi = new Float32Array(bins), lo = new Float32Array(bins); let top = 1e-4;
+  for (let c = 0; c < b.numberOfChannels; c++) {
+    const x = b.getChannelData(c);
+    for (let i = 0; i < x.length; i++) { const k = Math.floor((i * bins) / x.length), v = x[i]; if (v > hi[k]) hi[k] = v; else if (v < lo[k]) lo[k] = v; }
+  }
+  for (let k = 0; k < bins; k++) top = Math.max(top, hi[k], -lo[k]);
+  const at = (a: Float32Array, k: number) => `${k} ${-Math.round((a[k] / top) * 100) || 0}`, ks = [...hi.keys()];
+  return { d: `M${ks.map((k) => at(hi, k)).join("L")}L${ks.reverse().map((k) => at(lo, k)).join("L")}Z`, bins, secs: b.duration };
+}
+const outlines = new Map<string, Wave | null>(); let waveQ: Promise<unknown> = Promise.resolve();
+/** the outline of the file a `sample` channel plays for a key, `secs` at the speed that key plays it; null until it is worked out (`ready` is called then), or if there is no such file.
+ *  Before Play it decodes the files one at a time and keeps only the outlines: a long vocal is ~80 MB decoded. */
+export function waveOf(samples: Samples | undefined, key: number, ready: () => void): Wave | null {
+  const m = mapped(samples, key);
+  if (!m) return null;
+  const [root, url] = m;
+  if (!outlines.has(url)) {
+    outlines.set(url, null);
+    waveQ = waveQ.then(async () => {
+      const b = bank.get(RATE)?.get(url)?.b ?? await fetch(url, { cache: "no-store" }).then((r) => r.ok ? r.arrayBuffer() : Promise.reject(r.status)).then((a) => new OfflineAudioContext(1, 1, RATE).decodeAudioData(a));
+      outlines.set(url, outline(b)); ready();
+    }).catch(() => {});
+  }
+  const w = outlines.get(url);
+  return w ? { ...w, secs: w.secs / 2 ** ((key - root) / 12) } : null;
+}
 let want = new Set<string>();
 /** Live: the project's sample files, from every note of every pattern (a step note is key 60, an unset vel 0.5). Loads now, or once Play unlocks the audio. */
 export function preload(p: any, urls: Record<string, Samples> = {}, harmony: Record<string, any> = {}) {

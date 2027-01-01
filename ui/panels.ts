@@ -1,7 +1,8 @@
 // Playlist, Channel Rack, Piano Roll, Mixer, Tracer and Monitor, with FL's mouse grammar:
 // left-click draws or places, right-click deletes, drag moves, the right edge resizes, Shift+drag box-selects, the wheel turns knobs. One drag = one patch = one undo step.
 import { wdiff } from "./diff.ts";
-import { BAR, STEP, S, chColor, playing, chName, seek, curPattern, fl, html, noteKey, paint, patLen, pitchName, patch, pos, posStr, ptr, relTick, showUsd, toggleWin, waitFor, waiting } from "./main.ts";
+import { BAR, STEP, S, audible, bpm, chColor, playing, chName, seek, curPattern, fl, html, noteKey, paint, patLen, pitchName, patch, pos, posStr, ptr, relTick, setHint, showUsd, toggleWin, waitFor, waiting } from "./main.ts";
+import { type Wave, waveOf } from "./sound.ts";
 import { ChordBar, SEND_MODES, addBus, addPreset, busMenu, busOf, cat, cloneChannel, deleteChannel, dragData, dropOk, insertProc, makeUnique, menu, moveSlot, newPattern, openChannel, openLoop, openPicker, removeSlot, renameChannel, toggleSend } from "./make.ts";
 
 const loopTxt = (lp: any) => (lp ? `⟳${lp.until ? ` until ${lp.until}` : ""}${lp.max ? ` · max ${lp.max}` : ""}` : "");
@@ -25,7 +26,8 @@ const preview = (patId: string, ch: string, key: number, rel: number) =>
   S.preview.get(noteKey(patId, ch, key, rel)) ?? (S.latest?.voices ?? []).findLast((v: any) => v.channel === ch && v.key === key && v.status === "done")?.text;
 
 // ---- Playlist: the background window. Clips, loop markers, output previews, playhead ----
-const PL = { label: 112, track: 52 };
+const PL = { label: 112 };
+const ROW = ["#7c3571", "#5c6f7e", "#557a5f", "#476e6b", "#7b556c", "#5a5f80", "#80655c", "#6d5f56", "#6e5086", "#507873", "#806a59", "#776c53", "#535b82"]; // a row's color, by its number, unless its channel has one
 /** horizontal zoom (Ctrl+wheel): pixels per bar in the Playlist, per step in the Piano Roll */
 const Z = { pl: 132, pr: 30 }, ppl = () => Z.pl / 384; // 384 = BAR (a literal: main.ts is still initializing when this module runs)
 const zoom = (k: "pl" | "pr", lo: number, hi: number) => (e: WheelEvent) => { if (!e.ctrlKey) return; e.preventDefault(); Z[k] = clamp(Math.round(Z[k] * (e.deltaY < 0 ? 1.15 : 1 / 1.15)), lo, hi); paint(); };
@@ -33,37 +35,62 @@ export const clipsOf = () => {
   const a = S.project?.arrangements?.[0], pats: any[] = S.project?.patterns ?? [];
   return (a?.clips ?? []).map((c: any, j: number) => { const p = pats.find((x) => x.id === c.ref); return { ...c, j, p, s: pos(c.start ?? 0), l: c.len ?? patLen(p), track: c.track ?? 0 }; });
 };
+let minis: any = {};
+/** what a clip of this pattern draws, by the channels it plays, x in ticks: an SVG path of their notes (y in keys), or the waveforms of a `sample` channel's files, each where its note starts.
+ *  A gated one is an instrument made from files: it keeps its notes. `art` is drawn once and reused, so a repaint skips it; worked out again only when the song or its tempo changes, or a file has loaded. */
+function mini(pat: any): Map<string, { box: string; art: any }> {
+  if (minis.p !== S.project || minis.bpm !== bpm()) minis = { p: S.project, bpm: bpm(), m: new Map() };
+  if (!pat) return new Map();
+  if (!minis.m.has(pat.id)) minis.m.set(pat.id, new Map((S.project.channels ?? []).flatMap((ch: any) => {
+    const ns = pianoNotes(pat, ch), ks = ns.map((n: any) => n.key), lo = Math.min(...ks), hi = Math.max(...ks), pad = Math.max(2, (12 - (hi - lo)) / 2); // an octave at least, so one held note is a line in the middle
+    if (!ns.length) return [];
+    const ws: (Wave | null)[] = ch.sound === "sample" && !ch.gate ? ns.map((n: any) => waveOf(S.sampleUrls?.[ch.id], n.key, () => { minis = {}; paint(); })) : [];
+    if (ws.length && ws.every(Boolean)) return [[ch.id, { box: `0 -105 ${patLen(pat)} 210`, art: ws.map((w, i) => html`<path class="wv" d=${w!.d}
+      transform=${`translate(${ns[i].s} 0) scale(${(w!.secs * bpm() * 96) / 60 / w!.bins} ${Math.min(1, 0.5 + (ns[i].n.vel ?? 0.5))})`} />`) }]]; // a soft note is a smaller wave
+    return [[ch.id, { box: `0 ${-hi - pad} ${patLen(pat)} ${hi - lo + 2 * pad}`, art: html`<path d=${ns.map((n: any) => `M${n.s} ${-n.key}h${n.len - Math.min(8, n.len / 4)}`).join("")} />` }]]; // the gap keeps repeated notes apart
+  })));
+  return minis.m.get(pat.id);
+}
+const meets = (a: any, b: any) => a.s < b.s + b.l && b.s < a.s + a.l;
+/** a row's clips with their share of its height: clips that play at the same time split it */
+function lanes(cs: any[]) {
+  const ends: number[] = [], at = [...cs].sort((a, b) => a.s - b.s).map((c) => { let k = ends.findIndex((e) => e <= c.s); if (k < 0) k = ends.length; ends[k] = c.s + c.l; return { c, k }; });
+  return at.map(({ c, k }) => (at.some((o) => o.c !== c && meets(o.c, c)) ? { c, k, n: ends.length } : { c, k: 0, n: 1 }));
+}
+/** the file's `track` for a clip: the one it has if nothing else plays there then, else the first that is free (rows are instruments; tracks keep layered clips apart in the score) */
+const freeTrack = (c: any) => { const busy = new Set(clipsOf().filter((o: any) => o.j !== c.j && meets(o, c)).map((o: any) => o.track)); let t = c.track; if (busy.has(t)) for (t = 0; busy.has(t);) t++; return t; };
 let pl: any = null; // clip drag in progress
 function plDown(ev: PointerEvent) {
-  const grid = (ev.currentTarget as HTMLElement), r = grid.getBoundingClientRect(), x = ev.clientX - r.left, y = ev.clientY - r.top;
+  const grid = (ev.currentTarget as HTMLElement), x = ev.clientX - grid.getBoundingClientRect().left;
   const el = (ev.target as HTMLElement).closest<HTMLElement>(".clip"), clips = clipsOf(), ai = 0, a = S.project.arrangements?.[0];
-  const tick = Math.max(0, Math.round(x / ppl() / 96 - 0.5) * 96), track = Math.floor(y / PL.track);
+  const tick = Math.max(0, Math.round(x / ppl() / 96 - 0.5) * 96);
   if (!el) {
     if (ev.button !== 0) return;
     const pat = curPattern();
     if (!pat) return;
-    const clip = { type: "pattern", ref: pat.id, track, start: posStr(tick) };
+    const n = { s: tick, l: patLen(pat), track: 0 };
+    if (clips.some((c: any) => c.ref === pat.id && tick >= c.s && tick < c.s + c.l)) return setHint(`${pat.name ?? pat.id} already plays here`); // a row its instrument rests in is not an empty spot
+    const clip = { type: "pattern", ref: pat.id, track: freeTrack(n), start: posStr(tick) };
     return patch(a ? [{ op: "add", path: `/arrangements/${ai}/clips${a.clips ? "/-" : ""}`, value: a.clips ? clip : [clip] }]
-      : [{ op: "add", path: "/arrangements", value: [{ id: "main", name: "Main", tracks: [{ name: "Track 1" }], clips: [clip] }] }], `placed ${pat.id} at ${clip.start}, track ${track + 1}`);
+      : [{ op: "add", path: "/arrangements", value: [{ id: "main", name: "Main", tracks: [{ name: "Track 1" }], clips: [clip] }] }], `placed ${pat.id} at ${clip.start}`);
   }
   const c = clips[+el.dataset.j!];
-  if (ev.button === 2) return (ev.target as HTMLElement).closest(".clip header") ? undefined : patch([{ op: "remove", path: `/arrangements/${ai}/clips/${c.j}` }], `deleted clip ${c.ref} at ${posStr(c.s)}`); // the header's right-click is the clip menu
+  if (ev.button === 2) return clipMenuAt(ev, c) ? undefined : patch([{ op: "remove", path: `/arrangements/${ai}/clips/${c.j}` }], `deleted clip ${c.ref} at ${posStr(c.s)}`);
   if (ev.button !== 0) return;
   ev.preventDefault();
   const edge = ev.clientX > el.getBoundingClientRect().right - 8;
-  pl = { j: c.j, mode: edge ? "size" : "move", x0: ev.clientX, y0: ev.clientY, dt: 0, dk: 0 };
-  on((e) => {
-    pl.dt = Math.round((e.clientX - pl.x0) / ppl() / (edge ? STEP : 96)) * (edge ? STEP : 96);
-    pl.dk = edge ? 0 : Math.round((e.clientY - pl.y0) / PL.track); paint();
-  }, () => {
+  pl = { j: c.j, mode: edge ? "size" : "move", x0: ev.clientX, dt: 0 };
+  on((e) => { pl.dt = Math.round((e.clientX - pl.x0) / ppl() / (edge ? STEP : 96)) * (edge ? STEP : 96); paint(); }, () => {
     const d = pl; pl = null; paint();
-    if (!d.dt && !d.dk) return;
+    if (!d.dt) return;
     const base = `/arrangements/${ai}/clips/${c.j}`;
     if (d.mode === "size") return patch([{ op: "add", path: `${base}/len`, value: Math.max(STEP, c.l + d.dt) }], `resized clip ${c.ref} to ${Math.max(STEP, c.l + d.dt) / STEP} steps`);
-    const s = Math.max(0, c.s + d.dt), t = Math.max(0, c.track + d.dk);
-    patch([{ op: "add", path: `${base}/start`, value: posStr(s) }, { op: "add", path: `${base}/track`, value: t }], `moved clip ${c.ref} to ${posStr(s)}, track ${t + 1}`);
+    const s = Math.max(0, c.s + d.dt), t = freeTrack({ ...c, s });
+    patch([{ op: "add", path: `${base}/start`, value: posStr(s) }, ...(t === c.track ? [] : [{ op: "add", path: `${base}/track`, value: t }])], `moved clip ${c.ref} to ${posStr(s)}`);
   });
 }
+/** right-click opens the clip's menu on its title, and anywhere on a clip of several instruments (where a plain delete would take the other rows with it) */
+const clipMenuAt = (e: MouseEvent, c: any) => !!(e.target as HTMLElement).closest(".clip header") || mini(c.p).size > 1;
 /** the person's notes on the timeline (arrangement markers); `j` is the index in the file, bad ones are skipped */
 const markersOf = () => (Array.isArray(S.project?.arrangements?.[0]?.markers) ? S.project.arrangements[0].markers : [])
   .map((m: any, j: number) => ({ j, t: pos(m?.at), text: String(m?.text ?? "") })).filter((m: any) => m.text && m.t != null);
@@ -90,37 +117,48 @@ function rulerClick(e: MouseEvent) {
   seek(Math.max(0, Math.floor((e.clientX - (e.currentTarget as HTMLElement).getBoundingClientRect().left) / Z.pl)) * BAR);
 }
 export function Playlist() {
-  const a = S.project.arrangements?.[0], clips = clipsOf(), r = S.run, songRun = r.id && !r.pattern, marks = a ? markersOf() : [];
-  const nBars = Math.max(8, ...clips.map((c: any) => Math.ceil((c.s + c.l) / BAR) + 2)), nTracks = Math.max(14, (a?.tracks?.length ?? 0), ...clips.map((c: any) => c.track + 2));
-  const tracks = Array.from({ length: nTracks }, (_, i) => a?.tracks?.[i]?.name ?? `Track ${i + 1}`);
-  const lines = (c: any) => { // the agent waveform: the clip's latest output lines
-    const ks = [...S.preview.entries()].filter(([k]) => k.startsWith(`${c.ref}|`)).map(([k, t]) => ({ ch: k.split("|")[1], t }));
-    const chs = new Set([...Object.keys(c.p?.notes ?? {}), ...Object.keys(c.p?.steps ?? {}), ...Object.keys(c.p?.follow ?? {})]);
-    const take = (S.latest?.voices ?? []).filter((v: any) => v.status === "done" && v.text && chs.has(v.channel)).map((v: any) => ({ ch: v.channel, t: String(v.text) }));
-    return (ks.length ? ks : take).slice(-3);
+  const a = S.project.arrangements?.[0], r = S.run, songRun = r.id && !r.pattern, marks = a ? markersOf() : [], chs: any[] = S.project.channels ?? [];
+  const clips = clipsOf().map((c: any) => (pl?.j !== c.j ? c : pl.mode === "move" ? { ...c, s: Math.max(0, c.s + pl.dt) } : { ...c, l: Math.max(STEP, c.l + pl.dt) }));
+  const nBars = Math.max(8, Math.ceil((innerWidth - PL.label) / Z.pl), ...clips.map((c: any) => Math.ceil((c.s + c.l) / BAR) + 2));
+  // a row per channel, then blank ones to the bottom of the window (the first holds clips that play nothing yet); rows shrink to fit more instruments
+  const view = innerHeight - 110, nRows = Math.max(chs.length + 1, Math.ceil(view / 64)), rh = clamp(Math.floor(view / nRows), 40, 64), H = nRows * rh;
+  const parts: { r: number; k: number; n: number; ch?: any }[][] = clips.map(() => []);
+  [...chs, undefined].forEach((ch, r) => lanes(clips.filter((c: any) => (ch ? mini(c.p).has(ch.id) : !mini(c.p).size))).forEach(({ c, k, n }) => parts[c.j].push({ r, k, n, ch })));
+  const live = (c: any) => r.running && songRun && r.tick >= c.s && r.tick < c.s + c.l, on = new Set(clips.filter(live).flatMap((c: any) => parts[c.j].map((p) => p.r)));
+  const color = (i: number) => (chs[i]?.color ? `color-mix(in srgb, ${chs[i].color} 45%, #2c363d)` : ROW[i % ROW.length]);
+  const played = new Set(chs.filter((x) => !x.generator || (x.sound && x.generator.plugin === "script")).map((x) => x.id)); // instruments: their notes say it all
+  const lines = (c: any, ch: string, n: number): string[] => { // the agent waveform: the channel's latest output lines in this clip
+    if (played.has(ch)) return [];
+    const ks = [...S.preview.entries()].filter(([k]) => k.startsWith(`${c.ref}|${ch}|`)).map(([, t]) => t);
+    return (ks.length ? ks : (S.latest?.voices ?? []).filter((v: any) => v.status === "done" && v.text && v.channel === ch).map((v: any) => String(v.text))).slice(-n);
   };
   return html`<section id="playlist" class=${`playlist${S.panel === "playlist" ? " front" : ""}`} tabindex="-1" aria-label="Playlist, F5" onPointerDown=${() => { S.panel = "playlist"; }}>
     <header class="pl-head"><b>Playlist</b><span class="sub">${a?.name ?? a?.id ?? "no arrangement yet"} · paint with <i>${curPattern()?.name ?? "—"}</i></span><kbd>F5</kbd></header>
     <div class="pl-scroll" onWheel=${zoom("pl", 40, 640)}>
-      <div class="pl-labels">${tracks.map((t) => html`<div class="tlabel" style=${`height:${PL.track}px`}>${t}</div>`)}</div>
-      <div class="pl-main" style=${`width:${nBars * Z.pl}px`}>
+      <div class="pl-labels">${Array.from({ length: nRows }, (_, i) => html`<div class=${`tlabel${on.has(i) ? " on" : ""}${chs[i] ? fl(`ch:${chs[i].id}`) : " blank"}`} style=${`height:${rh}px;--tc:${color(i)}`}>${chs[i] ? html`<span data-hint=${chName(chs[i].id)}>${chName(chs[i].id)}</span>${Led(chs[i], i)}` : null}</div>`)}</div>
+      <div class="pl-main" style=${`width:${nBars * Z.pl}px;--plppt:${ppl()}`}>
         <div class="ruler pl-ruler" style=${`--bw:${Z.pl}px`} onClick=${rulerClick} onContextMenu=${rulerMenu} data-hint=${a ? "Click: play from this bar. Right-click: add a marker." : undefined}>${Array.from({ length: nBars }, (_, i) => html`<span>${i + 1}</span>`)}
           ${a ? html`<i class="songpos" style=${`left:${S.from * ppl()}px`} data-hint=${`Song position: Play starts here (bar ${Math.floor(S.from / BAR) + 1}). Click the ruler to move it.`}></i>` : null}
           ${marks.map((m: any) => html`<button class="marker" style=${`left:${m.t * ppl()}px`} onClick=${() => editMarker(m)}
             onContextMenu=${(e: MouseEvent) => menu(e, [{ label: "Edit…", act: () => editMarker(m) }, "-", { label: "Delete marker", danger: true, act: () => delMarker(m) }])}
-            data-hint=${`Marker at ${posStr(m.t)}: ${m.text}. Click to edit, right-click to delete.`}>${m.text}</button>`)}</div>
-        <div class=${`pl-grid nocm${fl("arr")}`} style=${`--bw:${Z.pl}px;--th:${PL.track}px;--plppt:${ppl()};height:${nTracks * PL.track}px`} onPointerDown=${plDown}
-          data-hint="Click an empty spot to place the selected pattern. Drag a clip to move it, its right edge to resize, right-click to delete, right-click its title for more. Ctrl+scroll zooms.">
+            data-hint=${`Marker at ${posStr(m.t)}: ${m.text}. Click to edit, right-click to delete.`}>${m.text}</button>`)}
+          ${songRun ? html`<i class="ph song ph-head" aria-hidden="true"></i>` : null}</div>
+        <div class=${`pl-grid nocm${fl("arr")}`} style=${`--bw:${Z.pl}px;--th:${rh}px;height:${H}px`} onPointerDown=${plDown}
+          data-hint="Click an empty spot to place the selected pattern. Drag a clip to move it, its right edge to resize, right-click for more. Ctrl+scroll zooms.">
           ${clips.map((c: any) => {
-            const d = pl?.j === c.j ? pl : null, s = d?.mode === "move" ? Math.max(0, c.s + d.dt) : c.s, l = d?.mode === "size" ? Math.max(STEP, c.l + d.dt) : c.l, t = Math.max(0, c.track + (d?.dk ?? 0));
-            const lp = c.loop ?? c.p?.loop, live = r.running && songRun && relTick(r, r.tick).pat === c.ref;
-            return html`<div class=${`clip${live ? " live" : ""}${d ? " drag" : ""}${fl(`pat:${c.ref}`)}`} data-j=${c.j} style=${`left:${s * ppl()}px;width:${l * ppl()}px;top:${t * PL.track + 2}px;height:${PL.track - 4}px`}
-                data-hint=${`Clip ${c.p?.name ?? c.ref} at ${posStr(c.s)}, ${c.l / STEP} steps${lp ? `, loops ${loopTxt(lp)}` : ""}. Drag to move, right edge to resize, right-click to delete, right-click the title for Make unique and loop settings.`}>
-              <header onContextMenu=${(e: MouseEvent) => menu(e, [
+            const lp = c.loop ?? c.p?.loop, ps = parts[c.j], all = ps.length > 1 ? ` (all ${ps.length} instruments)` : "";
+            return html`<div class="clip-rows" onContextMenu=${(e: MouseEvent) => clipMenuAt(e, c) && menu(e, [
                 { label: "Make unique", hint: "Copy the pattern and point this clip at the copy, so editing it leaves the other clips alone", act: () => makeUnique(c.j) },
                 { label: "Loop settings…", hint: "This clip's own loop: max passes and until", act: () => openLoop(e, "clip", c.j) }, "-",
-                { label: "Delete clip", danger: true, act: () => patch([{ op: "remove", path: `/arrangements/0/clips/${c.j}` }], `deleted clip ${c.ref} at ${posStr(c.s)}`) }])}>${c.p?.name ?? c.ref}<span class="loop">${loopTxt(lp)}</span></header>
-              <div class="wave">${lines(c).map((x: any) => html`<span style=${`--c:${chColor(x.ch)}`}>${x.t}</span>`)}</div></div>`;
+                { label: `Delete clip${all}`, danger: true, act: () => patch([{ op: "remove", path: `/arrangements/0/clips/${c.j}` }], `deleted clip ${c.ref} at ${posStr(c.s)}`) }])}
+              data-hint=${`Clip ${c.p?.name ?? c.ref} at ${posStr(c.s)}, ${c.l / STEP} steps${lp ? `, loops ${loopTxt(lp)}` : ""}. Drag to move${all}, right edge to resize, right-click to ${all ? "open its menu" : "delete, right-click the title for more"}.`}>${ps.map(({ r: row, k, n, ch }) => {
+              const h = (rh - 1) / n, m = ch && mini(c.p).get(ch.id), txt = ch ? lines(c, ch.id, Math.max(1, Math.floor((h - 16) / 12))) : [];
+              return html`<div class=${`clip${live(c) ? " live" : ""}${pl?.j === c.j ? " drag" : ""}${n > 1 ? " split" : ""}${ch && !audible(ch.id) ? " quiet" : ""}${fl(`pat:${c.ref}`)}`} data-j=${c.j} style=${`left:${c.s * ppl()}px;width:${c.l * ppl()}px;top:${row * rh + k * h}px;height:${h}px;--tc:${color(row)};--c:${ch ? chColor(ch.id) : ""}`}>
+                <header>${c.p?.name ?? c.ref}<span class="loop">${loopTxt(lp)}</span></header>
+                <div class="body">
+                  ${m ? html`<svg class="mini" viewBox=${m.box} preserveAspectRatio="none" aria-hidden="true" style=${`width:${patLen(c.p) * ppl()}px`}>${m.art}</svg>` : null}
+                  ${txt.length ? html`<div class="wave">${txt.map((t) => html`<span>${t}</span>`)}</div>` : null}</div></div>`;
+            })}</div>`;
           })}
           ${S.from ? html`<i class="mk-line pos-line" style=${`left:${S.from * ppl()}px`} aria-hidden="true"></i>` : null}
           ${marks.map((m: any) => html`<i class="mk-line" style=${`left:${m.t * ppl()}px`} aria-hidden="true"></i>`)}
@@ -202,16 +240,20 @@ function toggleFlag(ci: number, c: any, k: "mute" | "solo", exclusive = false) {
   if (exclusive && !c[k]) (S.project.channels as any[]).forEach((o, j) => j !== ci && o.solo && ops.push({ op: "add", path: `/channels/${j}/solo`, value: false }));
   patch(ops, `${c[k] ? "un" : ""}${k}d ${c.id}`);
 }
+/** a channel's mute light, in the rack and on its Playlist row */
+const Led = (c: any, ci: number) => html`<button class=${`led${audible(c.id) ? " lit" : ""}${c.solo ? " solo" : ""}`} aria-pressed=${!c.mute} aria-label=${`${c.name ?? c.id}: ${c.mute ? "muted" : "on"}${c.solo ? ", solo" : ""}`}
+        onClick=${(e: MouseEvent) => toggleFlag(ci, c, e.ctrlKey || e.metaKey ? "solo" : "mute", true)}
+        data-hint=${`${c.mute ? "Muted" : "On"}${c.solo ? " · solo" : ""}. Click to ${c.mute ? "unmute" : "mute"}, Ctrl+click to ${c.solo ? "unsolo" : "solo"} (only soloed channels play).`}></button>`;
 export function Rack() {
   const pat = curPattern(), chs: any[] = S.project.channels ?? [];
   if (!pat) return html`<p class="empty-note">No patterns yet. <button onClick=${newPattern}>+ New pattern</button></p>`;
-  const n = pat.lengthSteps ?? 16, sel = selChannel(), solo = chs.some((c) => c.solo), voices = liveVoices(pat.id);
+  const n = pat.lengthSteps ?? 16, sel = selChannel(), voices = liveVoices(pat.id);
   const buses = [...(S.project.mixer?.buses ?? []).map((b: any) => b.id), "master"];
   const groups = (cells: any[]) => Array.from({ length: Math.ceil(n / 4) }, (_, g) => html`<span class=${`beat${g % 2 ? " odd" : ""}`}>${cells.slice(g * 4, g * 4 + 4)}</span>`);
   const rows = chs.map((c, ci) => {
     const steps = sp?.ch === c.id ? sp.arr : stepsOf(pat, c.id), starts = new Set([...(pat.notes?.[c.id] ?? []), ...followed(pat, c.id)].map((x: any) => Math.floor((pos(x.start) % (n * STEP)) / STEP)));
     const hits = new Map<number, any>(); for (const v of voices) if (v.channel === c.id) hits.set(Math.floor(v.rel / STEP), v);
-    const audible = !c.mute && (!solo || c.solo), out = target[c.id] ?? c.output ?? "master", bi = buses.indexOf(out);
+    const out = target[c.id] ?? c.output ?? "master", bi = buses.indexOf(out);
     const cells = steps.map((on: number, i: number) => {
       const v = hits.get(i);
       return html`<button class=${`step${on ? " on" : ""}${starts.has(i) ? " starts" : ""}${v && (v.status === "running" || v.status === "waiting") ? " live" : ""}`} aria-pressed=${!!on} aria-label=${`${c.name ?? c.id} step ${i + 1}`}
@@ -219,10 +261,8 @@ export function Rack() {
         onKeyDown=${(e: KeyboardEvent) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); e.stopPropagation(); const a = stepsOf(pat, c.id); a[i] = a[i] ? 0 : 1; commitSteps(pat, c.id, a, `${a[i] ? "set" : "cleared"} step ${i + 1} of ${c.id}`); } }}
         data-hint=${`${c.name ?? c.id} · step ${i + 1}${starts.has(i) ? " · a piano-roll note starts here" : ""}. Left-click or drag to set steps, right-click to clear (key 60).`}>${v && recentHit(v) ? html`<i class="hit" data-t=${v.startAt}></i>` : null}</button>`;
     });
-    return html`<div class=${`ch-row${fl(`ch:${c.id}`)}${audible ? "" : " quiet"}`} style=${`--c:${c.color ?? "#9aa5ae"}`}>
-      <button class=${`led${audible ? " lit" : ""}${c.solo ? " solo" : ""}`} aria-pressed=${!c.mute} aria-label=${`${c.name ?? c.id}: ${c.mute ? "muted" : "on"}${c.solo ? ", solo" : ""}`}
-        onClick=${(e: MouseEvent) => toggleFlag(ci, c, e.ctrlKey || e.metaKey ? "solo" : "mute", true)}
-        data-hint=${`${c.mute ? "Muted" : "On"}${c.solo ? " · solo" : ""}. Click to ${c.mute ? "unmute" : "mute"}, Ctrl+click to ${c.solo ? "unsolo" : "solo"} (only soloed channels play).`}></button>
+    return html`<div class=${`ch-row${fl(`ch:${c.id}`)}${audible(c.id) ? "" : " quiet"}`} style=${`--c:${c.color ?? "#9aa5ae"}`}>
+      ${Led(c, ci)}
       ${Knob(c, "pan")}${Knob(c, "gain")}
       <button class="name" aria-current=${c.id === sel} onClick=${() => { S.channel = c.id; toggleWin("piano", true); }} onDblClick=${() => openChannel(c.id)}
         onContextMenu=${(e: MouseEvent) => menu(e, [

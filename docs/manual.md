@@ -55,7 +55,7 @@ Field notes for the music side (the agent side is in [pipelines.md](pipelines.md
   - `rhythm`: one character per 16th step, repeated through the pattern: `x` plays, `-` holds, `.` rests. Without it each chord is held. A chord that changes under a held note starts the new chord.
   - `around` (24–96) is the key the part stays near: 55 for chords, 36 for bass and 72 for arp unless you set it.
   - A channel can follow and have `notes` in the same pattern; both play. Followed notes have `vel` 0.5.
-- **arrangement clip**: `{type: "pattern", ref, track, start, len?, loop?}`. `loop` here overrides the pattern's. Only pattern clips exist today.
+- **arrangement clip**: `{type: "pattern", ref, track, start, len?, loop?}`. `loop` here overrides the pattern's. Only pattern clips exist today. The studio's Playlist has one row per channel and draws a clip on the row of every channel its pattern plays; `track` only keeps layered clips on separate lines in `score_view`.
 - **arrangement `markers`**: `[{at, text}]` on an arrangement. `at` is a tick count or `"bar:step[:tick]"`; `text` is a non-empty note. They are the user's notes on the timeline and do not affect playback.
 
 ## Tools (Studio MCP)

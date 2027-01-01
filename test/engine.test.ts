@@ -122,6 +122,12 @@ test("a channel with a keymap still rejects a key outside it, and says the keyma
   assert.match(e.fix, /leave the keymap out/);
 });
 
+test("score: a clip on a track the song doesn't name gets its own line", () => {
+  const p = { format: "agentloops/1", name: "t", channels: [{ id: "c", sound: "pluck" }], patterns: [{ id: "a", name: "Verse", notes: { c: [{ start: 0 }] } }, { id: "b", name: "Layer", notes: { c: [{ start: 0 }] } }],
+    arrangements: [{ id: "m", tracks: [{ name: "Band" }], clips: [{ ref: "a", track: 0, start: "1:01" }, { ref: "b", track: 2, start: "1:01" }] }] };
+  assert.match(score(p), /^ {2}Band +\|Verse[^]*^ {2}Track 2 +\|\s*\n {2}Track 3 +\|Layer/m);
+});
+
 test("score: SECTIONS counts the audible parts and notes per bar of each section, and warns above 8 parts", () => {
   const p = {
     format: "agentloops/1", name: "dense",

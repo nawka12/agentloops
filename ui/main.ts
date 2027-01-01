@@ -137,7 +137,7 @@ export function relTick(r: Run, t: number) {
 /** FL pitch names: 60 is C5 (the same as src/project.ts) */
 export const pitchName = (k: number) => ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"][k % 12] + Math.floor(k / 12);
 export const noteKey = (pat: string, ch: string, key: number, rel: number) => `${pat}|${ch}|${key}|${rel}`;
-const audible = (ch: string) => { const cs: any[] = S.project?.channels ?? [], c = cs.find((x) => x.id === ch); return !!c && !c.mute && (!cs.some((x) => x.solo) || !!c.solo); };
+export const audible = (ch: string) => { const cs: any[] = S.project?.channels ?? [], c = cs.find((x) => x.id === ch); return !!c && !c.mute && (!cs.some((x) => x.solo) || !!c.solo); };
 const plugin = (ch: string) => (S.project?.channels ?? []).find((c: any) => c.id === ch)?.generator?.plugin;
 function applyEvent(e: any, live: boolean) {
   const r: Run = S.run, hist = S.runs.find((x: any) => x.id === e.runId);
@@ -529,6 +529,7 @@ function showFocus(f: any) {
 const hintOf = (ev: Event) => setHint((ev.target as HTMLElement).closest?.<HTMLElement>("[data-hint]")?.dataset.hint ?? DEFAULT_HINT);
 document.addEventListener("mouseover", hintOf);
 document.addEventListener("focusin", hintOf);
+addEventListener("resize", paint); // the Playlist fits its rows to the window
 document.addEventListener("keydown", (ev) => {
   const t = ev.target as HTMLElement;
   if (KEYS[ev.key] && !ev.ctrlKey && !ev.altKey) { ev.preventDefault(); return toggleWin(KEYS[ev.key]); }
