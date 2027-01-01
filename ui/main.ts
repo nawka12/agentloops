@@ -3,7 +3,7 @@
 import { h, render } from "preact";
 import htm from "htm";
 import { Mixer, Monitor, Piano, Playlist, Rack, Tracer, clipsOf, selChannel } from "./panels.ts";
-import { Browser, ChannelWin, LoopPop, Menu, Picker, SlotEditor, loadCatalog, loadSongs, openLoop, openPicker, newPattern, patternMenu } from "./make.ts";
+import { Browser, ChannelWin, LoopPop, Menu, Picker, SlotEditor, loadCatalog, loadSongs, menu, openLoop, openPicker, newPattern, patternMenu } from "./make.ts";
 import { blip, chime, click, preload, renderWav, setMetro, setOn, setVol, songMix, sound, heard, hush, stopAll, unlock, voiceEnd, voiceStart } from "./sound.ts";
 
 /** the score for a query string ("pattern=x" or "arrangement=y") */
@@ -87,7 +87,8 @@ export const S: any = {
   flash: new Set<string>(), lastHarness: null as any, bpm: null as number | null, showErrors: false,
   loop: null as any, repeats: 0, capUsd: null as number | null, notice: null as string | null, meters: {} as Record<string, any>, sendMode: "final",
   from: 0, // song position (ticks): where SONG Play starts, set by clicking the Playlist ruler
-  menu: null as any, picker: null as any, slotEd: null as any, pop2: null as any, wins: {} as Record<string, any>,
+  menu: null as any, picker: null as any, slotEd: null as any, pop2: null as any, wins: {} as Record<string, any>, docks: {} as Record<string, any>, drop: null as string | null, // the side a dragged window would dock to
+ 
   connect: { res: {} as Record<string, any>, busy: null as string | null },
 };
 export const playing = () => S.run.running || S.serverPlaying;
@@ -233,32 +234,50 @@ function setState(st: any, live: boolean) {
   if (ids.size) { pending = { ids, at: Date.now() }; tryFlash(); }
 }
 
-// ---- floating windows: the Playlist is the background, the rest float over it (FL's window model) ----
+// ---- windows: the Playlist fills the middle; the rest dock around it (several on one side are tabs) or float over it ----
 export const WINS: Record<string, { title: string; key: string; panel: string }> = {
   playlist: { title: "Playlist", key: "F5", panel: "playlist" }, rack: { title: "Channel rack", key: "F6", panel: "rack" }, piano: { title: "Piano roll", key: "F7", panel: "pianoroll" },
   mixer: { title: "Mixer", key: "F9", panel: "mixer" }, tracer: { title: "Tracer", key: "F10", panel: "tracer" }, monitor: { title: "Monitor", key: "F11", panel: "monitor" },
   browser: { title: "Browser", key: "Alt+F8", panel: "browser" },
 };
 const KEYS: Record<string, string> = Object.fromEntries(Object.entries(WINS).map(([id, w]) => [w.key, id]));
-function defaultWins() {
-  // the Playlist's first tracks stay visible; rack and piano roll over its left side, Monitor right, Mixer bottom
-  const W = innerWidth, H = innerHeight - 64, mw = Math.min(440, W * 0.3), chs: any[] = S.project?.channels ?? [];
-  const rh = 94 + 30 * Math.min(8, chs.length || 3), keys = Math.max(3, ...chs.map((c) => c.keymap?.length || 24)), py = 200 + rh;
-  return {
-    playlist: { open: true }, rack: { x: 124, y: 186, w: Math.min(700, W - mw - 150), h: rh, open: true, z: 3 },
-    piano: { x: 124, y: py, w: Math.min(1000, W - mw - 150), h: Math.max(216, Math.min(H - 180 - py, 126 + 34 * Math.min(12, keys))), open: true, z: 2 },
-    mixer: { x: 12, y: H - 346, w: Math.min(W - mw - 36, Math.max(640, 40 + 126 * ((S.project?.mixer?.buses?.length ?? 0) + 1))), h: 338, open: true, z: 4 }, monitor: { x: W - mw - 12, y: 8, w: mw, h: H - 16, open: true, z: 5 },
-    tracer: { x: 160, y: 120, w: Math.min(980, W - 320), h: 420, open: false, z: 1 }, browser: { x: 0, y: 0, w: 250, h: H, open: false, z: 6 },
-  } as Record<string, any>;
+type Side = "left" | "bottom" | "right";
+const SIDES: Side[] = ["left", "bottom", "right"];
+/** every window has a floating place and size; `dock` is the side it is docked to, if any */
+const defaultWins = (): Record<string, any> => ({
+  playlist: { open: true }, rack: { x: 160, y: 60, w: 720, h: 340, open: true, dock: "bottom" }, piano: { x: 190, y: 90, w: 900, h: 420, open: true, dock: "bottom" },
+  mixer: { x: 220, y: 120, w: 900, h: 340, open: true, dock: "bottom" }, tracer: { x: 250, y: 150, w: 980, h: 420, open: false, dock: "bottom" },
+  monitor: { x: 280, y: 60, w: 440, h: 560, open: true, dock: "right" }, browser: { x: 130, y: 60, w: 260, h: 560, open: false, dock: "left" },
+});
+/** a side's size (px: a width, or the bottom's height) and the tab it shows */
+const defaultDocks = (): Record<Side, { size: number; tab: string }> => ({ left: { size: 250, tab: "browser" }, bottom: { size: 320, tab: "rack" }, right: { size: 340, tab: "monitor" } });
+const LS = "agentloops.windows.v2"; // v1 had floating windows only
+function loadWins() {
+  S.wins = defaultWins(); S.docks = defaultDocks();
+  try {
+    const s = JSON.parse(localStorage.getItem(LS) ?? "{}");
+    for (const k in s.wins) if (S.wins[k] || k.startsWith("ch:")) S.wins[k] = s.wins[k];
+    for (const k of SIDES) Object.assign(S.docks[k], s.docks?.[k]);
+  } catch {}
+  zTop = Math.max(...Object.values<any>(S.wins).map((w) => w.z ?? 0));
 }
-const LS = "agentloops.windows.v1";
-const loadWins = () => { const d = defaultWins(); try { const s = JSON.parse(localStorage.getItem(LS) ?? "{}"); for (const k in d) Object.assign(d[k], s[k]); for (const k in s) if (k.startsWith("ch:")) d[k] = s[k]; } catch {} return d; };
-const saveWins = () => { try { localStorage.setItem(LS, JSON.stringify(S.wins)); } catch {} };
+const saveWins = () => { try { localStorage.setItem(LS, JSON.stringify({ wins: S.wins, docks: S.docks })); } catch {} };
 let zTop = 10;
+/** the windows docked on a side, as tabs, and the one in front */
+function docked(side: Side) {
+  const ids = Object.keys(S.wins).filter((k) => S.wins[k].open && S.wins[k].dock === side), tab = S.docks[side].tab;
+  return { ids, tab: ids.includes(tab) ? tab : ids[0] };
+}
+const shown = (id: string) => S.wins[id].open && (!S.wins[id].dock || docked(S.wins[id].dock).tab === id);
+/** the room a side takes: 0 when nothing is docked there; the Playlist always keeps some */
+const dockSize = (side: Side) => (docked(side).ids.length ? Math.round(Math.min(S.docks[side].size, side === "bottom" ? (innerHeight - 40) * 0.75 : innerWidth * 0.4)) : 0);
+/** the size of the middle, where the Playlist is (the toolbar is 40 px) */
+export const middle = () => ({ w: innerWidth - dockSize("left") - dockSize("right"), h: innerHeight - 40 - dockSize("bottom") });
 export function front(id: string) {
   const w = S.wins[id];
   if (S.panel !== id) { S.panel = id; paint(); }
-  if (id !== "playlist" && w.z !== zTop) { w.z = ++zTop; paint(); }
+  if (w.dock) { if (S.docks[w.dock].tab !== id) { S.docks[w.dock].tab = id; saveWins(); paint(); } }
+  else if (id !== "playlist" && w.z !== zTop) { w.z = ++zTop; paint(); }
 }
 /** open (creating) a floating window that is not in WINS, like a channel window; new ones cascade */
 export function openWin(id: string, w = 560, h = 470) {
@@ -266,35 +285,102 @@ export function openWin(id: string, w = 560, h = 470) {
   S.wins[id] ??= { x: Math.min(innerWidth - w - 20, 300 + 26 * n), y: 60 + 26 * n, w, h };
   toggleWin(id, true);
 }
+/** show or hide a window; a tab behind another comes to the front first */
 export function toggleWin(id: string, show?: boolean) {
-  const w = S.wins[id]; w.open = show ?? !w.open;
+  const w = S.wins[id]; w.open = show ?? !shown(id);
   if (w.open) front(id);
   saveWins(); paint();
 }
-/** drag a window by its title bar, or resize it by the corner grip */
-function dragWin(ev: PointerEvent, id: string, mode: "move" | "size") {
+function dockWin(id: string, side?: Side) {
+  const w = S.wins[id];
+  if (side) w.dock = side; else delete w.dock;
+  front(id); saveWins(); paint();
+}
+/** a title's or tab's right-click */
+export const winMenu = (e: MouseEvent, id: string) => menu(e, [
+  ...(id === "playlist" ? [] : [...SIDES.map((side) => ({ label: `Dock ${side === "bottom" ? "at the bottom" : side}`, on: S.wins[id].dock === side, act: () => dockWin(id, side) })),
+    { label: "Float", on: !S.wins[id].dock, act: () => dockWin(id) }, "-"]),
+  { label: "Default layout", hint: "Put every window back where it started", act: () => { S.wins = defaultWins(); S.docks = defaultDocks(); S.panel = "playlist"; saveWins(); paint(); } }]);
+const track = (mv: (e: PointerEvent) => void, done: () => void) => {
+  const up = () => { removeEventListener("pointermove", mv); removeEventListener("pointerup", up); removeEventListener("pointercancel", up); done(); saveWins(); paint(); };
+  addEventListener("pointermove", mv); addEventListener("pointerup", up); addEventListener("pointercancel", up);
+};
+/** drag a window by its title or tab: over a dock or near an edge it docks there on release, anywhere else it floats */
+function dragWin(ev: PointerEvent, id: string) {
   if (ev.button !== 0 || (ev.target as HTMLElement).closest("button")) return;
   ev.preventDefault(); front(id);
-  const w = S.wins[id], x0 = ev.clientX, y0 = ev.clientY, a = { ...w };
-  const mv = (e: PointerEvent) => {
-    const dx = e.clientX - x0, dy = e.clientY - y0;
-    if (mode === "move") { w.x = Math.max(-a.w + 80, Math.min(innerWidth - 80, a.x + dx)); w.y = Math.max(0, Math.min(innerHeight - 90, a.y + dy)); }
-    else { w.w = Math.max(240, a.w + dx); w.h = Math.max(120, a.h + dy); }
+  const w = S.wins[id], r = document.getElementById("desk")!.getBoundingClientRect(), near = (side: Side) => Math.max(40, dockSize(side));
+  let ox = ev.clientX - r.left - w.x, oy = ev.clientY - r.top - w.y, moved = false;
+  track((e) => {
+    if (!moved && Math.hypot(e.clientX - ev.clientX, e.clientY - ev.clientY) < 6) return; // a click on a tab, not a drag
+    if (!moved && w.dock) { delete w.dock; w.z = ++zTop; w.w = Math.min(w.w, r.width - 40); w.h = Math.min(w.h, r.height - 40); ox = Math.min(90, w.w / 2); oy = 12; } // a tab comes out under the pointer
+    moved = true;
+    const x = e.clientX - r.left, y = e.clientY - r.top;
+    w.x = Math.max(80 - w.w, Math.min(r.width - 80, x - ox)); w.y = Math.max(0, Math.min(r.height - 26, y - oy));
+    S.drop = x < near("left") ? "left" : y > r.height - near("bottom") ? "bottom" : x > r.width - near("right") ? "right" : null;
     paint();
-  };
-  const up = () => { removeEventListener("pointermove", mv); removeEventListener("pointerup", up); saveWins(); };
-  addEventListener("pointermove", mv); addEventListener("pointerup", up);
+  }, () => { const side = S.drop; S.drop = null; if (moved && side) dockWin(id, side); });
 }
-function Win({ id, sub, children, title, tag, cls, style }: any) {
-  const w = S.wins[id], d = WINS[id] ?? { title, key: "" };
-  if (!w?.open) return null;
-  return html`<section id=${id} class=${`win${cls ? ` ${cls}` : ""}${S.panel === id ? " front" : ""}`} tabindex="-1" aria-label=${d.key ? `${d.title}, ${d.key}` : d.title}
-      style=${`left:${w.x}px;top:${w.y}px;width:${w.w}px;height:${w.h}px;z-index:${10 + w.z};${style ?? ""}`} onPointerDown=${() => front(id)}>
-    <header class="tbar" onPointerDown=${(e: PointerEvent) => dragWin(e, id, "move")} data-hint=${`${d.title}: drag the title bar to move, the corner to resize.${d.key ? ` ${d.key} shows or hides it.` : ""}`}>
-      <b>${d.title}</b><span class="sub">${sub}</span>${tag ?? html`<kbd>${d.key}</kbd>`}
-      <button class="x" onClick=${() => toggleWin(id, false)} aria-label=${`Close ${d.title}`} data-hint=${d.key ? `Close (${d.key} brings it back)` : "Close"}>×</button></header>
-    <div class="wbody">${children}</div>
-    <i class="grip" onPointerDown=${(e: PointerEvent) => dragWin(e, id, "size")} aria-hidden="true"></i></section>`;
+function sizeWin(ev: PointerEvent, id: string) {
+  if (ev.button !== 0) return;
+  ev.preventDefault(); front(id);
+  const w = S.wins[id], a = { ...w };
+  track((e) => { w.w = Math.max(240, a.w + e.clientX - ev.clientX); w.h = Math.max(120, a.h + e.clientY - ev.clientY); paint(); }, () => {});
+}
+const setDock = (side: Side, n: number) => { S.docks[side].size = Math.round(Math.max(side === "bottom" ? 120 : 180, n)); paint(); };
+function sizeDock(ev: PointerEvent, side: Side) {
+  if (ev.button !== 0) return;
+  ev.preventDefault();
+  const n = dockSize(side);
+  track((e) => setDock(side, n + (side === "left" ? e.clientX - ev.clientX : side === "right" ? ev.clientX - e.clientX : ev.clientY - e.clientY)), () => { S.docks[side].size = dockSize(side); });
+}
+/** what each window shows. `body` runs only while the window is on screen */
+function pane(id: string): { title: string; key: string; sub: any; body: () => any; tag?: any; style?: string } {
+  const pat = curPattern(), mb = S.monitorBus, w = WINS[id];
+  const P: Record<string, () => { sub: any; body: () => any }> = {
+    rack: () => ({ sub: `${pat?.name ?? pat?.id ?? "no pattern"} · ${pat?.lengthSteps ?? 16} steps`, body: Rack }),
+    piano: () => ({ sub: `${chName(selChannel() ?? "")} · ${pat?.name ?? ""}`, body: Piano }),
+    mixer: () => ({ sub: S.mixTab === "channels" ? `${S.project?.channels?.length ?? 0} channels` : `${(S.project?.mixer?.buses?.length ?? 0) + 1} buses · monitoring ${mb}`, body: Mixer }),
+    tracer: () => ({ sub: S.latest ? `take ${S.latest.run.id}` : "", body: Tracer }),
+    monitor: () => ({ sub: S.monTab === "live" ? "live, this pass" : S.monTab === "bus" ? `bus ${mb}` : "Master", body: Monitor }),
+    browser: () => ({ sub: "drag or double-click", body: Browser }),
+  };
+  if (P[id]) return { title: w.title, key: w.key, ...P[id]() };
+  if (id === "connect") return { title: "Connect a harness", key: "", sub: "coding agents", body: Connect };
+  const c = (S.project.channels ?? []).find((x: any) => x.id === id.slice(3)); // a channel window
+  return { title: c?.name ?? id.slice(3), key: "", style: `--c:${c?.color ?? "#9aa5ae"}`, tag: html`<span class="plug">${c?.generator?.plugin ?? "—"}</span>`, body: () => ChannelWin(id.slice(3)),
+    sub: c ? `→ ${c.output && c.output !== "master" ? (S.project.mixer?.buses ?? []).find((x: any) => x.id === c.output)?.name ?? c.output : "Master"}` : "deleted" };
+}
+const winCls = (id: string) => `${id.startsWith("ch:") ? " chwin" : ""}${S.panel === id ? " front" : ""}`;
+const winLabel = (p: { title: string; key: string }) => (p.key ? `${p.title}, ${p.key}` : p.title);
+const CloseWin = (id: string, p: { title: string; key: string }) => html`<button class="x" onClick=${() => toggleWin(id, false)} aria-label=${`Close ${p.title}`} data-hint=${p.key ? `Close (${p.key} brings it back)` : "Close"}>×</button>`;
+function Dock(side: Side) {
+  const { ids, tab } = docked(side);
+  if (!ids.length) return null;
+  const p = pane(tab), tall = side === "bottom";
+  return html`<section class=${`dock ${side}`} key=${side} style=${`${tall ? "height" : "width"}:${dockSize(side)}px`}>
+    <i class="split-bar" role="separator" tabindex="0" aria-orientation=${tall ? "horizontal" : "vertical"} aria-label=${`Resize the ${side} dock`} aria-valuenow=${dockSize(side)} data-hint="Drag to resize" onPointerDown=${(e: PointerEvent) => sizeDock(e, side)}
+      onKeyDown=${(e: KeyboardEvent) => { const d = ({ ArrowUp: tall ? 20 : 0, ArrowDown: tall ? -20 : 0, ArrowRight: side === "left" ? 20 : side === "right" ? -20 : 0, ArrowLeft: side === "left" ? -20 : side === "right" ? 20 : 0 } as any)[e.key]; if (d) { e.preventDefault(); setDock(side, dockSize(side) + d); saveWins(); } }}></i>
+    <header class="tabs" role="tablist">${ids.map((id) => { const q = pane(id); return html`<div class=${`tab${winCls(id)}`} key=${id} role="tab" tabindex="0" aria-selected=${id === tab} aria-label=${winLabel(q)} style=${q.style ?? ""}
+      onPointerDown=${(e: PointerEvent) => dragWin(e, id)} onContextMenu=${(e: MouseEvent) => winMenu(e, id)} onKeyDown=${(e: KeyboardEvent) => { if (e.key === "Enter" && e.target === e.currentTarget) front(id); }}
+      data-hint=${`${winLabel(q)}. Drag it out to float it, or to another edge to dock it there. Right-click for more.`}><b>${q.title}</b>${id === tab ? CloseWin(id, q) : html`<kbd>${q.key}</kbd>`}</div>`; })}<span class="sub">${p.sub}</span></header>
+    <section class="wbody" id=${tab} key=${tab} tabindex="-1" role="tabpanel" aria-label=${winLabel(p)} style=${p.style ?? ""} onPointerDown=${() => front(tab)}>${p.body()}</section></section>`;
+}
+function Float(id: string) {
+  const w = S.wins[id], p = pane(id);
+  return html`<section id=${id} key=${id} class=${`win${winCls(id)}`} tabindex="-1" aria-label=${winLabel(p)}
+      style=${`left:min(${w.x}px,100% - 80px);top:min(${w.y}px,100% - 26px);width:${w.w}px;height:${w.h}px;z-index:${10 + (w.z ?? 0)};${p.style ?? ""}`} onPointerDown=${() => front(id)}>
+    <header class="tbar" onPointerDown=${(e: PointerEvent) => dragWin(e, id)} onContextMenu=${(e: MouseEvent) => winMenu(e, id)} data-hint=${`${p.title}: drag the title to move it, or to an edge to dock it. Right-click for more.${p.key ? ` ${p.key} shows or hides it.` : ""}`}>
+      <b>${p.title}</b><span class="sub">${p.sub}</span>${p.tag ?? html`<kbd>${p.key}</kbd>`}${CloseWin(id, p)}</header>
+    <div class="wbody">${p.body()}</div>
+    <i class="grip" onPointerDown=${(e: PointerEvent) => sizeWin(e, id)} aria-hidden="true"></i></section>`;
+}
+/** where the dragged window will dock */
+function Drop() {
+  const side: Side | null = S.drop;
+  if (!side) return null;
+  const n = dockSize(side) || Math.min(S.docks[side].size, innerWidth * 0.4), l = dockSize("left");
+  return html`<div class="drop" aria-hidden="true" style=${side === "left" ? `inset:0 auto 0 0;width:${n}px` : side === "bottom" ? `inset:auto 0 0 ${l}px;height:${n}px` : `inset:0 0 ${dockSize("bottom")}px auto;width:${n}px`}></div>`;
 }
 
 // ---- toolbar ----
@@ -417,21 +503,11 @@ function Errors() {
 }
 
 function App() {
-  const pat = curPattern(), ch = selChannel(), mb = S.monitorBus;
   return html`${Toolbar()}${Errors()}
     <main id="desk" onContextMenu=${(e: Event) => (e.target as HTMLElement).closest(".nocm") && e.preventDefault()}>
       ${S.wins.playlist.open ? Playlist() : html`<p class="desk-empty">F5 shows the Playlist.</p>`}
-      <${Win} id="rack" sub=${`${pat?.name ?? pat?.id ?? "no pattern"} · ${pat?.lengthSteps ?? 16} steps`}>${Rack()}<//>
-      <${Win} id="piano" sub=${`${chName(ch ?? "")} · ${pat?.name ?? ""}`}>${Piano()}<//>
-      <${Win} id="mixer" sub=${S.mixTab === "channels" ? `${S.project?.channels?.length ?? 0} channels` : `${(S.project?.mixer?.buses?.length ?? 0) + 1} buses · monitoring ${mb}`}>${Mixer()}<//>
-      <${Win} id="tracer" sub=${S.latest ? `take ${S.latest.run.id}` : ""}>${Tracer()}<//>
-      <${Win} id="monitor" sub=${S.monTab === "live" ? "live, this pass" : S.monTab === "bus" ? `bus ${mb}` : "Master"}>${Monitor()}<//>
-      <${Win} id="browser" sub="drag or double-click">${Browser()}<//>
-      <${Win} id="connect" title="Connect a harness" sub="coding agents" tag=${html`<span></span>`}>${Connect()}<//>
-      ${Object.keys(S.wins).filter((k) => k.startsWith("ch:") && S.wins[k].open).map((k) => {
-        const c = (S.project.channels ?? []).find((x: any) => x.id === k.slice(3));
-        return html`<${Win} key=${k} id=${k} cls="chwin" title=${c?.name ?? k.slice(3)} style=${`--c:${c?.color ?? "#9aa5ae"}`} sub=${c ? `→ ${c.output && c.output !== "master" ? (S.project.mixer?.buses ?? []).find((x: any) => x.id === c.output)?.name ?? c.output : "Master"}` : "deleted"} tag=${html`<span class="plug">${c?.generator?.plugin ?? "—"}</span>`}>${ChannelWin(k.slice(3))}<//>`;
-      })}
+      ${SIDES.map(Dock)}
+      ${Object.keys(S.wins).filter((k) => k !== "playlist" && S.wins[k].open && !S.wins[k].dock).map(Float)}${Drop()}
     </main>${Menu()}${Picker()}${SlotEditor()}${LoopPop()}`;
 }
 
@@ -504,7 +580,7 @@ let lastView = "";
 function reportView() {
   const v = { panel: WINS[S.panel]?.panel ?? null, pattern: curPattern()?.id ?? null, channel: selChannel() ?? null, voice: S.voice,
     selection: S.voice != null ? `voice:${S.voice}` : S.channel ? `channel:${S.channel}` : S.pattern ? `pattern:${S.pattern}` : null,
-    windows: Object.keys(WINS).filter((k) => S.wins[k].open).map((k) => WINS[k].panel) };
+    windows: Object.keys(WINS).filter(shown).map((k) => WINS[k].panel) };
   const j = JSON.stringify(v);
   if (j === lastView) return;
   lastView = j; fetch("/api/view", { method: "POST", headers: { "content-type": "application/json" }, body: j }).catch(() => {});
@@ -532,7 +608,7 @@ function showFocus(f: any) {
 const hintOf = (ev: Event) => setHint((ev.target as HTMLElement).closest?.<HTMLElement>("[data-hint]")?.dataset.hint ?? DEFAULT_HINT);
 document.addEventListener("mouseover", hintOf);
 document.addEventListener("focusin", hintOf);
-addEventListener("resize", paint); // the Playlist fits its rows to the window
+addEventListener("resize", paint); // the Playlist and the docks fit the window
 document.addEventListener("keydown", (ev) => {
   const t = ev.target as HTMLElement;
   if (KEYS[ev.key] && !ev.ctrlKey && !ev.altKey) { ev.preventDefault(); return toggleWin(KEYS[ev.key]); }
@@ -562,7 +638,7 @@ if (xid) {
 const boot = JSON.parse(document.getElementById("boot")?.textContent ?? "null") ?? await (await fetch("/api/state")).json();
 await loadCatalog();
 setState(boot, false);
-S.wins = loadWins(); zTop = Math.max(...Object.values<any>(S.wins).map((w) => w.z ?? 0));
+loadWins();
 for (const e of boot.events ?? []) onEvent(e, false);
 if (S.run.running && !boot.running) S.run.running = false; // the log ended mid-run (studio restarted)
 hintText = DEFAULT_HINT;

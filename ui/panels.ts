@@ -1,7 +1,7 @@
 // Playlist, Channel Rack, Piano Roll, Mixer, Tracer and Monitor, with FL's mouse grammar:
 // left-click draws or places, right-click deletes, drag moves, the right edge resizes, Shift+drag box-selects, the wheel turns knobs. One drag = one patch = one undo step.
 import { wdiff } from "./diff.ts";
-import { BAR, STEP, S, audible, bpm, chColor, playing, chName, seek, curPattern, fl, html, noteKey, paint, patLen, pitchName, patch, pos, posStr, ptr, relTick, setHint, showUsd, toggleWin, waitFor, waiting } from "./main.ts";
+import { BAR, STEP, S, audible, bpm, chColor, playing, chName, seek, curPattern, fl, html, middle, noteKey, paint, patLen, pitchName, patch, pos, posStr, ptr, relTick, setHint, showUsd, toggleWin, waitFor, waiting, winMenu } from "./main.ts";
 import { type Wave, waveOf } from "./sound.ts";
 import { ChordBar, SEND_MODES, addBus, addPreset, busMenu, busOf, cat, cloneChannel, deleteChannel, dragData, dropOk, insertProc, makeUnique, menu, moveSlot, newPattern, openChannel, openLoop, openPicker, splitClip, removeSlot, renameChannel, toggleSend } from "./make.ts";
 
@@ -120,11 +120,11 @@ function rulerClick(e: MouseEvent) {
   seek(Math.max(0, Math.floor((e.clientX - (e.currentTarget as HTMLElement).getBoundingClientRect().left) / Z.pl)) * BAR);
 }
 export function Playlist() {
-  const a = S.project.arrangements?.[0], r = S.run, songRun = r.id && !r.pattern, marks = a ? markersOf() : [], chs: any[] = S.project.channels ?? [];
+  const mid = middle(), a = S.project.arrangements?.[0], r = S.run, songRun = r.id && !r.pattern, marks = a ? markersOf() : [], chs: any[] = S.project.channels ?? [];
   const clips = clipsOf().map((c: any) => (pl?.j !== c.j ? c : pl.mode === "move" ? { ...c, s: Math.max(0, c.s + pl.dt) } : { ...c, l: Math.max(STEP, c.l + pl.dt) }));
-  const nBars = Math.max(8, Math.ceil((innerWidth - PL.label) / Z.pl), ...clips.map((c: any) => Math.ceil((c.s + c.l) / BAR) + 2));
+  const nBars = Math.max(8, Math.ceil((mid.w - PL.label) / Z.pl), ...clips.map((c: any) => Math.ceil((c.s + c.l) / BAR) + 2));
   // a row per channel, then blank ones to the bottom of the window (the first holds clips that play nothing yet); rows shrink to fit more instruments
-  const view = innerHeight - 110, nRows = Math.max(chs.length + 1, Math.ceil(view / 64)), rh = clamp(Math.floor(view / nRows), 40, 64), H = nRows * rh;
+  const view = mid.h - 70, nRows = Math.max(chs.length + 1, Math.ceil(view / 64)), rh = clamp(Math.floor(view / nRows), 40, 64), H = nRows * rh;
   const parts: { r: number; k: number; n: number; ch?: any }[][] = clips.map(() => []);
   [...chs, undefined].forEach((ch, r) => lanes(clips.filter((c: any) => (ch ? mini(c.p).has(ch.id) : !mini(c.p).size))).forEach(({ c, k, n }) => parts[c.j].push({ r, k, n, ch })));
   const live = (c: any) => r.running && songRun && r.tick >= c.s && r.tick < c.s + c.l, on = new Set(clips.filter(live).flatMap((c: any) => parts[c.j].map((p) => p.r)));
@@ -136,7 +136,7 @@ export function Playlist() {
     return (ks.length ? ks : (S.latest?.voices ?? []).filter((v: any) => v.status === "done" && v.text && v.channel === ch).map((v: any) => String(v.text))).slice(-n);
   };
   return html`<section id="playlist" class=${`playlist${S.panel === "playlist" ? " front" : ""}`} tabindex="-1" aria-label="Playlist, F5" onPointerDown=${() => { S.panel = "playlist"; }}>
-    <header class="pl-head"><b>Playlist</b><span class="sub">${a?.name ?? a?.id ?? "no arrangement yet"} · paint with <i>${curPattern()?.name ?? "—"}</i></span><kbd>F5</kbd></header>
+    <header class="pl-head" onContextMenu=${(e: MouseEvent) => winMenu(e, "playlist")}><b>Playlist</b><span class="sub">${a?.name ?? a?.id ?? "no arrangement yet"} · paint with <i>${curPattern()?.name ?? "—"}</i></span><kbd>F5</kbd></header>
     <div class="pl-scroll" onWheel=${zoom("pl", 40, 640)}>
       <div class="pl-labels">${Array.from({ length: nRows }, (_, i) => html`<div class=${`tlabel${on.has(i) ? " on" : ""}${chs[i] ? fl(`ch:${chs[i].id}`) : " blank"}`} style=${`height:${rh}px;--tc:${color(i)}`}>${chs[i] ? html`<span data-hint=${chName(chs[i].id)}>${chName(chs[i].id)}</span>${Led(chs[i], i)}` : null}</div>`)}</div>
       <div class="pl-main" style=${`width:${nBars * Z.pl}px;--plppt:${ppl()}`}>
@@ -268,12 +268,12 @@ export function Rack() {
     return html`<div class=${`ch-row${fl(`ch:${c.id}`)}${audible(c.id) ? "" : " quiet"}`} style=${`--c:${c.color ?? "#9aa5ae"}`}>
       ${Led(c, ci)}
       ${Knob(c, "pan")}${Knob(c, "gain")}
-      <button class="name" aria-current=${c.id === sel} onClick=${() => { S.channel = c.id; toggleWin("piano", true); }} onDblClick=${() => openChannel(c.id)}
+      <button class="name" aria-current=${c.id === sel} onClick=${() => { S.channel = c.id; paint(); }} onDblClick=${() => openChannel(c.id)}
         onContextMenu=${(e: MouseEvent) => menu(e, [
-          { label: "Open channel window", act: () => openChannel(c.id) }, { label: "Rename…", act: () => renameChannel(c.id) }, { label: "Clone", act: () => cloneChannel(c.id) }, "-",
+          { label: "Piano roll", act: () => { S.channel = c.id; toggleWin("piano", true); } }, { label: "Open channel window", act: () => openChannel(c.id) }, { label: "Rename…", act: () => renameChannel(c.id) }, { label: "Clone", act: () => cloneChannel(c.id) }, "-",
           { label: "Mute", on: !!c.mute, act: () => toggleFlag(ci, c, "mute") }, { label: "Solo", on: !!c.solo, hint: "Only soloed channels play", act: () => toggleFlag(ci, c, "solo", true) }, "-",
           { label: "Delete…", danger: true, act: () => deleteChannel(c.id) }])}
-        data-hint=${`${c.name ?? c.id}: ${c.generator?.plugin ?? "instrument"} · context ${c.context ?? "fresh"} · listens to ${(c.inputs ?? []).map((i: any) => i.bus).join(", ") || "nothing"}. Click to open it in the piano roll, double-click for its channel window, right-click for more.`}>${c.name ?? c.id}</button>
+        data-hint=${`${c.name ?? c.id}: ${c.generator?.plugin ?? "instrument"} · context ${c.context ?? "fresh"} · listens to ${(c.inputs ?? []).map((i: any) => i.bus).join(", ") || "nothing"}. Click to select it, double-click for its channel window, right-click for the piano roll and more.`}>${c.name ?? c.id}</button>
       <div class="steps nocm">${groups(cells)}</div>
       <span class="target" tabindex="0" role="spinbutton" aria-label=${`${c.name ?? c.id} output bus`} aria-valuetext=${out}
         onWheel=${(e: WheelEvent) => { e.preventDefault(); const v = buses[clamp(bi + (e.deltaY < 0 ? -1 : 1), 0, buses.length - 1)]; target[c.id] = v; paint();

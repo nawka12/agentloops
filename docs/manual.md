@@ -91,7 +91,7 @@ When the user has `agentloops studio` open on the same project file, every tool 
 - The user sets each channel's volume and pan with the knobs in the channel rack, and with the faders and knobs of the Mixer's Channels tab, which also has reverb, delay, mute, solo and the master stage. These are the channel's `gain` and `mix`.
 - The user types a pattern's chords in the bar above the piano roll, and picks there what each channel plays from them. "Turn into notes" makes them ordinary notes.
 - `studio_focus({panel?, channel?, pattern?, bus?, voice?})` shows the user something: it scrolls to and flashes a panel (`playlist`, `rack`, `pianoroll`, `mixer`, `tracer`, `monitor`; a closed window opens) and selects the entity. **After an edit the user should see, or when something failed, call it** ("look at the Critic in the Tracer"). It errors when no studio is open.
-- `studio_view` returns what the user is looking at: `{panel, pattern, channel, voice, selection, windows}` (`windows`: the open floating windows). Use it to resolve "this channel" or "that voice".
+- `studio_view` returns what the user is looking at: `{panel, pattern, channel, voice, selection, windows}` (`windows`: the windows on screen; a tab behind another is not). Use it to resolve "this channel" or "that voice".
 - A run started headless stays in the MCP process; the studio does not see it.
 - Play in PAT mode repeats the pattern until the user presses Stop, like FL: each repeat is its own run and take (`repeat` in the event log), paced and with `cache: "prefer"`, so your edits land on the next repeat. A loop also ends at its spend cap (default 3 × `budgets.runUsd`, else $1, over all repeats) or after the repeat count the user set. SONG mode plays the arrangement once.
 
