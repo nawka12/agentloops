@@ -84,9 +84,13 @@ export function songMix(m: any) { song = m ?? {}; if (ac) setMix(R, song); }
 /** Browsers only allow audio after a user gesture: call this from Play, Space and the speaker button. */
 export function unlock() {
   if (!ac) { try { ac = new AudioContext({ sampleRate: RATE }); } catch { try { ac = new AudioContext(); } catch { return; } } R = rig(ac, sound.vol, song); loadSamples(ac, want); }
-  ac.resume().catch(() => {});
+  rouse();
 }
-const live = () => !!ac && sound.on && ac.state === "running";
+let used = 0, dozing = false; // when sound was last asked for (ms); rest() put the context to sleep
+const rouse = () => { used = Date.now(); if (ac?.state !== "running") ac?.resume().then(() => { dozing = false; }).catch(() => {}); };
+/** With nothing playing: 10 s after the last sound the context sleeps, so a stopped studio does not keep the audio thread busy. Play or any live event wakes it */
+export function rest() { if (ac?.state === "running" && Date.now() - used > 10_000) { dozing = true; ac.suspend(); } }
+const live = () => !!ac && sound.on && (ac.state === "running" || dozing); // dozing: it is waking up, and the note waits for it
 export function setOn(v: boolean) { sound.on = v; save("on", v); if (v) unlock(); if (!v) stopAll(); }
 export function setVol(v: number) { sound.vol = Math.max(0, Math.min(1, Math.round(v * 20) / 20)); save("vol", sound.vol); if (ac) R.out.gain.setTargetAtTime(sound.vol, ac.currentTime, 0.03); }
 export function setMetro(v: boolean) { sound.metro = v; save("metro", v); if (v) unlock(); }
@@ -599,6 +603,7 @@ let skew = Infinity, seen = 0;
  *  0.1 ms per second so an audio clock that runs fast can't eat the lookahead. ponytail: the session's first note can be late by its own delay */
 export function heard(at?: number) {
   if (at == null || !ac) return;
+  if (dozing) rouse(); else used = Date.now();
   const now = ac.currentTime;
   skew = Math.min(now - at / 1000, skew + (now - seen) * 1e-4); seen = now;
 }

@@ -74,7 +74,7 @@ select { background: var(--well); border: 1px solid var(--edge); border-radius: 
 .grip { position: absolute; right: 0; bottom: 0; width: 14px; height: 14px; cursor: nwse-resize; touch-action: none; background: linear-gradient(135deg, transparent 50%, #8e99a1 50% 58%, transparent 58% 70%, #8e99a1 70% 78%, transparent 78%); }
 .flash { outline: 2px solid var(--teal) !important; box-shadow: 0 0 0 4px #4fd1c133, 0 14px 36px #000b !important; }
 
-/* ---- shared: rulers and playheads (driven by --ph / --php from requestAnimationFrame) ---- */
+/* ---- shared: rulers and playheads (--ph, the tick, is set on each playhead every frame) ---- */
 .ruler { display: flex; height: 18px; background: #2f363b; border-bottom: 1px solid var(--edge); color: var(--muted); font-size: 11px; position: sticky; top: 0; z-index: 2; }
 .ruler span { flex: 0 0 var(--bw); padding-left: 4px; border-left: 1px solid #4a535a; }
 .pl-ruler { height: 30px; background: #1e2a32; } /* bar numbers on top, marker flags in the lane below */
@@ -84,10 +84,10 @@ select { background: var(--well); border: 1px solid var(--edge); border-radius: 
 .marker { position: absolute; top: 18px; height: 12px; max-width: 16ch; padding: 0 5px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 10px; line-height: 10px; color: #1c1308; background: #ffa53ad9; border: 0; border-left: 2px solid var(--amber); border-radius: 0 2px 2px 0; box-shadow: none; }
 .mk-line { position: absolute; top: 0; bottom: 0; width: 1px; background: #ffa53a77; pointer-events: none; z-index: 1; }
 .ph { position: absolute; top: 0; bottom: 0; left: 0; width: 2px; background: var(--led); box-shadow: 0 0 8px var(--led); pointer-events: none; z-index: 3; display: none; }
-.ph.song { transform: translateX(calc(var(--ph) * var(--plppt) * 1px)); display: block; will-change: transform; } /* its own layer: moving it does not redraw the clips */
+.ph.song { transform: translateX(calc(var(--ph, 0) * var(--plppt) * 1px)); display: block; will-change: transform; } /* its own layer: moving it does not redraw the clips */
 .ph.song:not(.ph-head)::before { content: ""; position: absolute; inset: 0 100% 0 auto; width: 14px; background: inherit; mask-image: linear-gradient(90deg, transparent, #0007); } /* the glow trails behind */
 .ph-head::before { content: ""; position: absolute; top: 0; left: -6px; width: 14px; height: 10px; background: inherit; clip-path: polygon(0 0, 100% 0, 50% 100%); }
-.ph.pat { transform: translateX(calc(var(--php) * var(--prppt) * 1px)); }
+.ph.pat { transform: translateX(calc(var(--ph, 0) * var(--prppt) * 1px)); }
 body.ph-here .ph.pat { display: block; }
 body:not(.running) .ph { opacity: .45; box-shadow: none; }
 body.stalled .ph { background: var(--amber); box-shadow: 0 0 10px var(--amber); animation: pulse .9s ease-in-out infinite; }

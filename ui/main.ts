@@ -4,7 +4,7 @@ import { h, render } from "preact";
 import htm from "htm";
 import { Mixer, Monitor, Piano, Playlist, Rack, Tracer, autoscroll, clipsOf, selChannel } from "./panels.ts";
 import { Browser, ChannelWin, LoopPop, Menu, Picker, SlotEditor, loadCatalog, loadSongs, menu, openLoop, openPicker, newPattern, patternMenu } from "./make.ts";
-import { blip, chime, click, preload, renderWav, setMetro, setOn, setVol, songMix, sound, heard, hush, stopAll, unlock, voiceEnd, voiceStart } from "./sound.ts";
+import { blip, chime, click, preload, renderWav, rest, setMetro, setOn, setVol, songMix, sound, heard, hush, stopAll, unlock, voiceEnd, voiceStart } from "./sound.ts";
 
 /** the score for a query string ("pattern=x" or "arrangement=y") */
 async function getScore(q: string) {
@@ -194,6 +194,7 @@ function applyEvent(e: any, live: boolean) {
 }
 function onEvent(e: any, live: boolean) {
   S.events.push(e); if (S.events.length > 400) S.events.shift();
+  if (live) lastLive = Date.now();
   if (String(e.source).startsWith("mcp:") && (e.type === "edit" || e.type === "run.start")) { S.lastHarness = e; if (live) tryFlash(); }
   applyEvent(e, live);
 }
@@ -515,15 +516,21 @@ let hintText = "";
 const DEFAULT_HINT = "Space play/stop · L pattern/song · Ctrl+Z undo · F5 playlist · F6 rack · F7 piano roll · F8 add channel · Alt+F8 browser · F9 mixer · F10 tracer · F11 monitor";
 export const setHint = (t: string) => { if (t !== hintText) { hintText = t; paint(); } };
 
-let queued = false;
+// one frame loop: render if something asked for it, then move what moves. It sleeps when nothing does, so an idle studio costs (almost) nothing
+let dirty = false, awake = false, lastLive = 0; // lastLive: the last live event; meters take under 4 s to fall
 const root = document.getElementById("app")!;
-export function paint() {
-  if (queued) return; queued = true;
-  requestAnimationFrame(() => { queued = false; if (S.project) { document.title = `${S.project.name ?? S.file} — AgentLoops`; render(App(), root); reportView(); } });
+const wake = () => { if (!awake) { awake = true; requestAnimationFrame(frame); } };
+export function paint() { dirty = true; wake(); }
+function frame() {
+  awake = false;
+  if (!S.project) return;
+  if (dirty) { dirty = false; document.title = `${S.project.name ?? S.file} — AgentLoops`; render(App(), root); reportView(); }
+  tick();
+  if (S.run.running || Date.now() - lastLive < 4000) wake(); else rest();
 }
 
 // ---- the playhead: interpolated from the last barrier's wall clock and the tempo, clamped at the next barrier (a stall) ----
-let ptsMemo: any = {}, lastBeat = -1;
+let ptsMemo: any = {}, lastBeat = -1, lcdAt = 0;
 function points(r: Run) {
   if (ptsMemo.p === S.project && ptsMemo.id === r.id) return ptsMemo.v;
   const ps: number[] = [];
@@ -548,33 +555,34 @@ export function head() {
 }
 /** a meter's held peak: holds 1.5 s, then falls at half a meter per second */
 function peak(m: any, now: number) { const t = now - m.pkAt; return t < 1500 ? m.pk : Math.max(0, m.pk - (t - 1500) / 2000); }
+/** write only what changed: setting the same text or style again still costs the browser a layout */
+const put = (el: HTMLElement | null, text: string) => { if (el && el.textContent !== text) el.textContent = text; };
+const css = (el: HTMLElement, k: string, v: string) => { if (el.style.getPropertyValue(k) !== v) el.style.setProperty(k, v); };
 function tick() {
-  requestAnimationFrame(tick);
-  if (!S.project) return;
-  const r: Run = S.run, { t, stalled } = head(), cp = curPattern(), { pat, rel } = relTick(r, t, { pat: cp?.id }), de = document.documentElement;
+  const r: Run = S.run, { t, stalled } = head(), cp = curPattern(), { pat, rel } = relTick(r, t, { pat: cp?.id });
   if (r.id && r.running) autoscroll(r, r.pattern ? null : t, pat === cp?.id ? rel : null); // first: it reads the layout before the writes below
-  de.style.setProperty("--ph", String(t));
-  de.style.setProperty("--php", String(rel));
+  document.querySelectorAll<HTMLElement>(".ph").forEach((el) => css(el, "--ph", String(el.classList.contains("pat") ? rel : t))); // on the playheads, not the root: that restyles the whole page
   document.body.classList.toggle("running", r.running);
   document.body.classList.toggle("stalled", stalled);
   document.body.classList.toggle("ph-here", !!r.id && pat === cp?.id);
-  const p = document.getElementById("lcd-pos"), tm = document.getElementById("lcd-time");
-  if (p) p.textContent = lcdPos(t);
-  if (tm) tm.textContent = fmtT(r.start ? (r.end ?? (r.running ? Date.now() : r.start)) - r.start : 0);
+  if (!r.running || Date.now() - lcdAt > 60) { // 15 times a second: new digits make the browser go through every layer of the page
+    lcdAt = Date.now();
+    put(document.getElementById("lcd-pos"), lcdPos(t));
+    put(document.getElementById("lcd-time"), fmtT(r.start ? (r.end ?? (r.running ? Date.now() : r.start)) - r.start : 0));
+  }
   const step = r.running && pat === cp?.id ? Math.floor(rel / STEP) : -1;
   const beat = r.running && r.pace ? Math.floor(t / 96) : -1; // metronome: a click per beat while the head moves, accent on the bar
   if (beat !== lastBeat) { if (beat >= 0 && !stalled) click(beat % 4 === 0); lastBeat = beat; }
   document.querySelectorAll<HTMLElement>(".leds i").forEach((el, i) => el.classList.toggle("on", i === step));
   for (const el of document.querySelectorAll<HTMLElement>(".meter[data-bus]")) { // decaying level, held peak
-    const m = S.meters[el.dataset.bus!], now = Date.now(), lv = m ? m.lv * Math.exp(-(now - m.at) / 900) : 0, pk = m ? Math.max(lv, peak(m, now)) : 0, [a, b, c] = el.children as any;
-    if (a) a.style.height = `${lv * 100}%`; if (b) b.style.height = `${lv * 86}%`; if (c) { c.style.bottom = `calc(${pk * 100}% - 2px)`; c.style.opacity = pk > 0.02 ? "1" : "0"; }
+    const m = S.meters[el.dataset.bus!], now = Date.now(), raw = m ? m.lv * Math.exp(-(now - m.at) / 900) : 0, lv = raw < 0.015 ? 0 : raw, pk = m ? Math.max(lv, peak(m, now)) : 0, [a, b, c] = el.children as any;
+    if (a) css(a, "height", `${(lv * 100).toFixed(1)}%`); if (b) css(b, "height", `${(lv * 86).toFixed(1)}%`); if (c) { css(c, "bottom", `calc(${(pk * 100).toFixed(1)}% - 2px)`); css(c, "opacity", pk > 0.02 ? "1" : "0"); }
   }
   const now = Date.now(); // hits (a voice starting, a frame reaching a bus) fade out over 900 ms; JS-driven so every frame and screenshot agrees
-  document.querySelectorAll<HTMLElement>(".hit").forEach((el) => { el.style.opacity = String(Math.max(0, 1 - (now - +el.dataset.t!) / 900)); });
+  document.querySelectorAll<HTMLElement>(".hit").forEach((el) => css(el, "opacity", Math.max(0, 1 - (now - +el.dataset.t!) / 900).toFixed(2)));
   const busy = stalled ? [...new Set([...r.voices.values()].filter((v: any) => v.status === "running" || v.status === "waiting").map((v: any) => chName(v.channel)))] : [];
-  document.querySelectorAll<HTMLElement>(".ph-tag").forEach((el) => { el.textContent = busy.length ? `⏳ ${busy.join(", ")}…` : ""; });
+  document.querySelectorAll<HTMLElement>(".ph-tag").forEach((el) => put(el, busy.length ? `⏳ ${busy.join(", ")}…` : ""));
 }
-requestAnimationFrame(tick);
 
 // ---- shared with the agent: studio_view reads this, studio_focus moves it ----
 let lastView = "";

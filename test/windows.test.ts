@@ -86,8 +86,14 @@ test("the Playlist and the piano roll follow the playhead until the user scrolls
     }
     return { out, at };
   }, until);
+  const frames = await page(async () => { // a stopped studio sleeps: one repaint a second, not one per frame
+    let n = 0; const raf = window.requestAnimationFrame; window.requestAnimationFrame = (f) => { n++; return raf(f); };
+    await new Promise((r) => setTimeout(r, 1500)); window.requestAnimationFrame = raf; return n;
+  });
+  assert.ok(frames <= 4, `${frames} frames in 1.5 s with nothing playing`);
   await key("F7"); await key("l"); await key(" "); // the piano roll in front, SONG, Play: 12 bars in 6 s
   const a = await watch(5000);
+  assert.equal(await page(() => document.documentElement.getAttribute("style")), null, "the playhead is not a property of the root: that restyles every element, every frame");
   assert.ok(a.out.pl <= 2 && a.out.pr <= 2, `the playhead stays in view: ${JSON.stringify(a)}`);
   assert.ok(a.at.pl.length === 2 && a.at.pr.length >= 5, `a page at a time, and back when the pattern starts over: ${JSON.stringify(a.at)}`);
   await watch(1800); // to the end
