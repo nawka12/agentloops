@@ -1,7 +1,7 @@
 // Playlist, Channel Rack, Piano Roll, Mixer, Tracer and Monitor, with FL's mouse grammar:
 // left-click draws or places, right-click deletes, drag moves, the right edge resizes, Shift+drag box-selects, the wheel turns knobs. One drag = one patch = one undo step.
 import { wdiff } from "./diff.ts";
-import { BAR, STEP, S, audible, bpm, chColor, playing, chName, seek, curPattern, fl, html, middle, noteKey, paint, patLen, pitchName, patch, pos, posStr, ptr, relTick, setHint, showUsd, toggleWin, waitFor, waiting, winMenu } from "./main.ts";
+import { BAR, STEP, S, audible, bpm, chColor, playing, chName, seek, setFlags, curPattern, fl, html, middle, noteKey, paint, patLen, pitchName, patch, pos, posStr, ptr, relTick, setHint, showUsd, toggleWin, waitFor, waiting, winMenu } from "./main.ts";
 import { type Wave, waveOf } from "./sound.ts";
 import { ChordBar, SEND_MODES, addBus, addPreset, busMenu, busOf, cat, cloneChannel, deleteChannel, dragData, dropOk, insertProc, makeUnique, menu, moveSlot, newPattern, openChannel, openLoop, openPicker, splitClip, removeSlot, renameChannel, toggleSend } from "./make.ts";
 
@@ -154,7 +154,7 @@ export function Playlist() {
   return html`<section id="playlist" class=${`playlist${S.panel === "playlist" ? " front" : ""}`} tabindex="-1" aria-label="Playlist, F5" onPointerDown=${() => { S.panel = "playlist"; }}>
     <header class="pl-head" onContextMenu=${(e: MouseEvent) => winMenu(e, "playlist")}><b>Playlist</b><span class="sub">${a?.name ?? a?.id ?? "no arrangement yet"} · paint with <i>${curPattern()?.name ?? "—"}</i></span><kbd>F5</kbd></header>
     <div class="pl-scroll" onWheel=${zoom("pl", 40, 640)}>
-      <div class="pl-labels">${Array.from({ length: nRows }, (_, i) => html`<div class=${`tlabel${on.has(i) ? " on" : ""}${chs[i] ? fl(`ch:${chs[i].id}`) : " blank"}`} style=${`height:${rh}px;--tc:${color(i)}`}>${chs[i] ? html`<span data-hint=${chName(chs[i].id)}>${chName(chs[i].id)}</span>${Led(chs[i], i)}` : null}</div>`)}</div>
+      <div class="pl-labels">${Array.from({ length: nRows }, (_, i) => html`<div class=${`tlabel${on.has(i) ? " on" : ""}${chs[i] ? fl(`ch:${chs[i].id}`) : " blank"}`} style=${`height:${rh}px;--tc:${color(i)}`}>${chs[i] ? html`<span data-hint=${chName(chs[i].id)}>${chName(chs[i].id)}</span>${Led(chs[i])}` : null}</div>`)}</div>
       <div class="pl-main" style=${`width:${nBars * Z.pl}px;--plppt:${ppl()}`}>
         <div class="ruler pl-ruler" style=${`--bw:${Z.pl}px`} onClick=${rulerClick} onContextMenu=${rulerMenu} data-hint=${a ? "Click: play from this bar. Right-click: add a marker." : undefined}>${Array.from({ length: nBars }, (_, i) => html`<span>${i + 1}</span>`)}
           ${a ? html`<i class="songpos" style=${`left:${S.from * ppl()}px`} data-hint=${`Song position: Play starts here (bar ${Math.floor(S.from / BAR) + 1}). Click the ruler to move it.`}></i>` : null}
@@ -255,14 +255,13 @@ function stepDown(ev: PointerEvent, pat: any, ch: string, i: number) {
     if (n) commitSteps(pat, ch, d.arr, `${d.val ? "set" : "cleared"} ${n} step${n > 1 ? "s" : ""} of ${ch} in ${pat.id}`);
   });
 }
-function toggleFlag(ci: number, c: any, k: "mute" | "solo", exclusive = false) {
-  const ops: any[] = [{ op: "add", path: `/channels/${ci}/${k}`, value: !c[k] }];
-  if (exclusive && !c[k]) (S.project.channels as any[]).forEach((o, j) => j !== ci && o.solo && ops.push({ op: "add", path: `/channels/${j}/solo`, value: false }));
-  patch(ops, `${c[k] ? "un" : ""}${k}d ${c.id}`);
+function toggleFlag(c: any, k: "mute" | "solo", exclusive = false) {
+  const others = exclusive && !c[k] ? (S.project.channels as any[]).filter((o) => o.id !== c.id && o.solo) : [];
+  setFlags([{ id: c.id, k, v: !c[k] }, ...others.map((o) => ({ id: o.id, k: "solo" as const, v: false }))], `${c[k] ? "un" : ""}${k}d ${c.id}`);
 }
 /** a channel's mute light, in the rack and on its Playlist row */
-const Led = (c: any, ci: number) => html`<button class=${`led${audible(c.id) ? " lit" : ""}${c.solo ? " solo" : ""}`} aria-pressed=${!c.mute} aria-label=${`${c.name ?? c.id}: ${c.mute ? "muted" : "on"}${c.solo ? ", solo" : ""}`}
-        onClick=${(e: MouseEvent) => toggleFlag(ci, c, e.ctrlKey || e.metaKey ? "solo" : "mute", true)}
+const Led = (c: any) => html`<button class=${`led${audible(c.id) ? " lit" : ""}${c.solo ? " solo" : ""}`} aria-pressed=${!c.mute} aria-label=${`${c.name ?? c.id}: ${c.mute ? "muted" : "on"}${c.solo ? ", solo" : ""}`}
+        onClick=${(e: MouseEvent) => toggleFlag(c, e.ctrlKey || e.metaKey ? "solo" : "mute", true)}
         data-hint=${`${c.mute ? "Muted" : "On"}${c.solo ? " · solo" : ""}. Click to ${c.mute ? "unmute" : "mute"}, Ctrl+click to ${c.solo ? "unsolo" : "solo"} (only soloed channels play).`}></button>`;
 export function Rack() {
   const pat = curPattern(), chs: any[] = S.project.channels ?? [];
@@ -282,12 +281,12 @@ export function Rack() {
         data-hint=${`${c.name ?? c.id} · step ${i + 1}${starts.has(i) ? " · a piano-roll note starts here" : ""}. Left-click or drag to set steps, right-click to clear (key 60).`}>${v && recentHit(v) ? html`<i class="hit" data-t=${v.startAt}></i>` : null}</button>`;
     });
     return html`<div class=${`ch-row${fl(`ch:${c.id}`)}${audible(c.id) ? "" : " quiet"}`} style=${`--c:${c.color ?? "#9aa5ae"}`}>
-      ${Led(c, ci)}
+      ${Led(c)}
       ${Knob(c, "pan")}${Knob(c, "gain")}
       <button class="name" aria-current=${c.id === sel} onClick=${() => { S.channel = c.id; paint(); }} onDblClick=${() => openChannel(c.id)}
         onContextMenu=${(e: MouseEvent) => menu(e, [
           { label: "Piano roll", act: () => { S.channel = c.id; toggleWin("piano", true); } }, { label: "Open channel window", act: () => openChannel(c.id) }, { label: "Rename…", act: () => renameChannel(c.id) }, { label: "Clone", act: () => cloneChannel(c.id) }, "-",
-          { label: "Mute", on: !!c.mute, act: () => toggleFlag(ci, c, "mute") }, { label: "Solo", on: !!c.solo, hint: "Only soloed channels play", act: () => toggleFlag(ci, c, "solo", true) }, "-",
+          { label: "Mute", on: !!c.mute, act: () => toggleFlag(c, "mute") }, { label: "Solo", on: !!c.solo, hint: "Only soloed channels play", act: () => toggleFlag(c, "solo", true) }, "-",
           { label: "Delete…", danger: true, act: () => deleteChannel(c.id) }])}
         data-hint=${`${c.name ?? c.id}: ${c.generator?.plugin ?? "instrument"} · context ${c.context ?? "fresh"} · listens to ${(c.inputs ?? []).map((i: any) => i.bus).join(", ") || "nothing"}. Click to select it, double-click for its channel window, right-click for the piano roll and more.`}>${c.name ?? c.id}</button>
       <div class="steps nocm">${groups(cells)}</div>
@@ -478,16 +477,16 @@ function slotDrop(e: DragEvent, bus: string, j: number) {
 }
 const slotOver = (e: DragEvent) => { dropOk("proc")(e); dropOk("slot")(e); };
 const MASTERS = ["limiter", "compressor", "none"];
-const Strip = (c: any, ci: number, sel: string) => html`<div class=${`strip ch${c.mute || (S.project.channels.some((o: any) => o.solo) && !c.solo) ? " quiet" : ""}${fl(`ch:${c.id}`)}`} style=${`--c:${c.color ?? "#9aa5ae"}`} role="group" aria-label=${`Channel ${c.name ?? c.id}`}>
+const Strip = (c: any, sel: string) => html`<div class=${`strip ch${c.mute || (S.project.channels.some((o: any) => o.solo) && !c.solo) ? " quiet" : ""}${fl(`ch:${c.id}`)}`} style=${`--c:${c.color ?? "#9aa5ae"}`} role="group" aria-label=${`Channel ${c.name ?? c.id}`}>
   <h3><button class="name" aria-current=${c.id === sel} onClick=${() => { S.channel = c.id; toggleWin("piano", true); }} data-hint=${`${c.name ?? c.id}: click to open it in the piano roll`}>${c.name ?? c.id}</button></h3>
   ${Fader(c)}<div class="val">${dial(c, "gain").txt}</div>
   ${["pan", "reverb", "delay"].map((k) => html`<div class="mk"><span>${FIELD[k].name}</span>${Knob(c, k)}<span class="val">${dial(c, k).txt}</span></div>`)}
-  <div class="ms"><button class=${c.mute ? "on" : ""} aria-pressed=${!!c.mute} onClick=${() => toggleFlag(ci, c, "mute")} data-hint=${`${c.mute ? "Muted" : "On"}. Click to ${c.mute ? "unmute" : "mute"}.`}>Mute</button>
-    <button class=${c.solo ? "on solo" : "solo"} aria-pressed=${!!c.solo} onClick=${() => toggleFlag(ci, c, "solo", true)} data-hint=${`${c.solo ? "Solo" : "Not solo"}. Only soloed channels play.`}>Solo</button></div></div>`;
+  <div class="ms"><button class=${c.mute ? "on" : ""} aria-pressed=${!!c.mute} onClick=${() => toggleFlag(c, "mute")} data-hint=${`${c.mute ? "Muted" : "On"}. Click to ${c.mute ? "unmute" : "mute"}.`}>Mute</button>
+    <button class=${c.solo ? "on solo" : "solo"} aria-pressed=${!!c.solo} onClick=${() => toggleFlag(c, "solo", true)} data-hint=${`${c.solo ? "Solo" : "Not solo"}. Only soloed channels play.`}>Solo</button></div></div>`;
 /** the Channels tab: what you hear, a strip per channel, then the song's master stage */
 function Channels() {
   const chs: any[] = S.project.channels ?? [], sel = selChannel(), master = S.project.mix?.master ?? "limiter";
-  return html`<div class="strips">${chs.map((c, ci) => Strip(c, ci, sel))}
+  return html`<div class="strips">${chs.map((c) => Strip(c, sel))}
     <div class="strip master ch" role="group" aria-label="Master stage"><h3><i>M</i><span class="bn">Master</span></h3>
       <label class="mk"><span>Stage</span><select value=${master} aria-label="Master stage" data-hint="Master stage: limiter catches peaks, compressor evens out sections, none leaves the mix as it is"
         onChange=${(e: any) => patch(S.project.mix ? [{ op: "add", path: "/mix/master", value: e.target.value }] : [{ op: "add", path: "/mix", value: { master: e.target.value } }], `master stage ${e.target.value}`)}>

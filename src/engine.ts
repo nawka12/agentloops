@@ -25,6 +25,8 @@ export type RunOpts = {
   pace?: number;
   /** Start the arrangement at this tick: earlier notes don't run, a note already sounding there starts partway in (voice start events carry `offset` ticks). */
   from?: number;
+  /** The project's channels as they are now: a mute or solo set during the run counts from the next note. Unset: as they were at the start. */
+  channels?: () => any[];
   signal?: AbortSignal; // external abort: stops the run, the take is still saved
   onEvent?: (e: RunEvent) => void;
   runId?: string;
@@ -202,8 +204,7 @@ export async function render(proj: { p: any; dir: string }, opts: RunOpts = {}) 
     if (mpt && ms > 0) await wait(ms, null, { signal: run.abort.signal }).catch(() => {});
     if (run.stopped) throw new RunStop(run.stopped);
   };
-  const solo = (p.channels ?? []).some((c: any) => c.solo);
-  const muted = (ch: any) => !!ch?.def.mute || (solo && !ch?.def.solo);
+  const muted = (ch: any) => { const cs = opts.channels?.() ?? p.channels ?? [], c = cs.find((x: any) => x.id === ch?.def.id) ?? ch?.def; return !!c?.mute || (!c?.solo && cs.some((x: any) => x.solo)); };
 
   // barrier scheduling (SPEC 5.2 / 7.2), global scope only
   async function play() {

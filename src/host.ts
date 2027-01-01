@@ -374,7 +374,7 @@ export function createHost(o: { file?: string; scope: keyof typeof RANK; budget?
           bridged: (s.p.channels ?? []).some((c: any) => c.generator?.plugin === "harness") };
         runs.set(r.id, r);
         r.promise = loggedRender({ p: structuredClone(s.p), dir: dirname(s.file) }, {
-          arrangement: a.arrangement, pattern: a.pattern, input: a.input, cache: a.cache, budget, pace, from, signal: r.ac.signal, runId: r.id, harness: bridge(r),
+          arrangement: a.arrangement, pattern: a.pattern, input: a.input, cache: a.cache, budget, pace, from, channels: () => (h.st?.file === s.file ? h.st!.p.channels : s.p.channels) ?? [], signal: r.ac.signal, runId: r.id, harness: bridge(r),
           onEvent: (e) => {
             r.pass = e.pass; r.costUsd = e.costUsd; if (e.pos) r.pos = e.pos;
             if (e.type !== "voice") r.notify?.(e);

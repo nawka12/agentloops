@@ -58,6 +58,17 @@ async function setup(p?: any) {
 }
 const runEnd = (es: any[], repeat: number) => es.find((e) => e.type === "run.end" && e.repeat === repeat);
 
+test("mute and unmute during a run count from the next note", async () => {
+  const { s, post, until } = await setup(song([ch("a"), ch("b", { mute: true })], { steps: Object.fromEntries(["a", "b"].map((c) => [c, [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]])) }));
+  try {
+    assert.equal((await post("/api/run", { arrangement: "a", pace: 120 })).status, 202); // step 13 comes after 1.5 s
+    await until((es) => es.some((e) => e.type === "voice" && e.phase === "start"));
+    await post("/api/patch", { ops: [{ op: "add", path: "/channels/0/mute", value: true }, { op: "add", path: "/channels/1/mute", value: false }], summary: "swap" });
+    const es = await until((es) => es.some((e) => e.type === "run.end") && es);
+    assert.deepEqual(es.filter((e: any) => e.type === "voice" && e.phase === "start").map((e: any) => [e.channel, e.tick]), [["a", 0], ["b", 288]]);
+  } finally { await s.close(); }
+});
+
 test("PAT play loops until Stop: repeats are separate takes, a studio edit lands on the next repeat, unchanged voices hit the cache", async () => {
   const { s, get, post, until } = await setup(song([ch("a"), ch("b")], { steps: { a: [1] } }));
   try {

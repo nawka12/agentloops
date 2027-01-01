@@ -4,7 +4,7 @@ import { h, render } from "preact";
 import htm from "htm";
 import { Mixer, Monitor, Piano, Playlist, Rack, Tracer, autoscroll, clipsOf, selChannel } from "./panels.ts";
 import { Browser, ChannelWin, LoopPop, Menu, Picker, SlotEditor, loadCatalog, loadSongs, menu, openLoop, openPicker, newPattern, patternMenu } from "./make.ts";
-import { blip, chime, click, preload, renderWav, rest, setMetro, setOn, setVol, songMix, sound, heard, hush, stopAll, unlock, voiceEnd, voiceStart } from "./sound.ts";
+import { blip, chime, click, preload, renderWav, rest, setMetro, setOn, setVol, songMix, sound, heard, hush, joinSample, loaded, stopAll, unlock, voiceEnd, voiceStart } from "./sound.ts";
 
 /** the score for a query string ("pattern=x" or "arrangement=y") */
 async function getScore(q: string) {
@@ -112,9 +112,14 @@ export function seek(t: number) {
   S.from = t; S.mode = "song"; paint();
   if (S.run.running && !S.run.pattern && !S.loop) { unlock(); post("/api/run", songBody({ restart: true })); }
 }
-function play() {
+let starting = false;
+async function play() {
   unlock();
   if (playing()) return post("/api/stop");
+  if (starting) return;
+  starting = true;
+  const slow = setTimeout(() => setHint("Loading the song's recordings…"), 200);
+  await loaded(); clearTimeout(slow); starting = false;
   S.notice = null;
   if (S.mode !== "pat") return post("/api/run", songBody());
   if (!warned && (S.project.channels ?? []).some((c: any) => c.generator?.plugin === "llm.agent" && !c.mute)) { // once per session: looping real models costs money
@@ -224,11 +229,40 @@ function tryFlash() {
   setTimeout(() => { for (const id of ids) S.flash.delete(id); paint(); }, 1500);
 }
 export const fl = (id: string) => (S.flash.has(id) ? " flash" : "");
+const flags = new Map<string, boolean>(); // mute and solo clicks on their way to the server: `channel key` -> value
+/** set mute or solo on channels: heard and shown at once, then saved as one edit */
+export function setFlags(set: { id: string; k: "mute" | "solo"; v: boolean }[], summary: string) {
+  const chs: any[] = S.project.channels, put = (x: typeof set[0], v: boolean) => { const c = S.project.channels.find((c: any) => c.id === x.id); if (c) c[x.k] = v; };
+  for (const x of set) { put(x, x.v); flags.set(`${x.id} ${x.k}`, x.v); }
+  listen(); paint();
+  patch(set.map((x) => ({ op: "add", path: `/channels/${chs.findIndex((c) => c.id === x.id)}/${x.k}`, value: x.v })), summary).then((ok) => {
+    for (const x of set) if (flags.get(`${x.id} ${x.k}`) === x.v) { flags.delete(`${x.id} ${x.k}`); if (!ok) put(x, !x.v); }
+    if (!ok) { listen(); paint(); }
+  });
+}
+let lit = "";
+/** the sound follows the mute lights: what rings goes silent or comes back, and a recording joins in where the song is */
+function listen() {
+  hush(audible);
+  const now = (S.project?.channels ?? []).filter((c: any) => audible(c.id)).map((c: any) => c.id).join();
+  if (now !== lit) { lit = now; join(); }
+}
+function join() {
+  const r: Run = S.run;
+  if (!r.running || !r.pace) return;
+  const { t } = head(), mpt = 60000 / r.pace / 96, chs = S.project.channels.filter((c: any) => c.sound === "sample" && audible(c.id));
+  const one = r.pattern && (S.project.patterns ?? []).find((p: any) => p.id === r.pattern);
+  for (const cl of r.pattern ? [{ p: one, s: 0, l: patLen(one) }] : clipsOf()) for (const c of chs) for (const n of cl.p?.notes?.[c.id] ?? []) {
+    const at = pos(n.start), s = cl.s + at;
+    if (s < t && at < cl.l) joinSample(n.key ?? 60, { gain: c.gain, vel: n.vel, pan: n.pan, ch: c.id, bpm: bpm(), mix: c.mix, samples: S.sampleUrls?.[c.id], gate: c.gate }, r.at + (s - r.tick) * mpt);
+  }
+}
 function setState(st: any, live: boolean) {
+  for (const c of st.project?.channels ?? []) for (const k of ["mute", "solo"]) if (flags.has(`${c.id} ${k}`)) c[k] = flags.get(`${c.id} ${k}`);
   const ids = live ? diff(S.project, st.project) : new Set<string>();
   Object.assign(S, { project: st.project, errors: st.errors, takes: st.takes, latest: st.latest, file: st.file, serverPlaying: st.running, loop: st.loop ?? null, sampleUrls: st.sampleUrls, harmony: st.harmony ?? {} });
-  hush(audible); // a mute or solo edit silences (or restores) a sample that is already playing
-  preload(st.project, st.sampleUrls, st.harmony); // the sample files the song plays start downloading when it opens or changes
+  listen();
+  preload(st.project, st.sampleUrls, st.harmony, join); // the sample files the song plays start downloading when it opens or changes
   songMix(st.project?.mix);
   if (S.bpm != null && S.bpm === st.project?.clock?.bpm) S.bpm = null; // the tempo edit landed
   if (S.pattern && !curPattern()?.id) S.pattern = null;

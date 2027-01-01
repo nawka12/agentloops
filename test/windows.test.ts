@@ -1,4 +1,4 @@
-// The studio's windows: docked as tabs, dragged out to float, dragged to an edge to dock, and remembered; and the views that follow the playhead. Runs the real UI in headless Chromium over its debugging port.
+// The studio in use: windows docked as tabs, dragged out to float, dragged to an edge to dock, and remembered; views that follow the playhead; mute while a song plays. Runs the real UI in headless Chromium over its debugging port.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
@@ -11,11 +11,12 @@ import { which } from "../src/export.ts";
 const chromium = which("chromium", "chromium-browser", "google-chrome", "google-chrome-stable");
 
 /** the studio on `project` in a browser; `page` runs a function in it, `key` presses a key */
-async function browse(project: any, run: (page: (fn: Function, ...a: any[]) => Promise<any>, key: (k: string) => Promise<any>, ready: () => Promise<void>) => Promise<void>) {
+async function browse(project: any, run: (page: (fn: Function, ...a: any[]) => Promise<any>, key: (k: string) => Promise<any>, ready: () => Promise<void>) => Promise<void>, files: Record<string, Buffer> = {}) {
   const dir = mkdtempSync(join(tmpdir(), "alp-windows-test-")), file = join(dir, "song.alp.json");
   writeFileSync(file, JSON.stringify(project));
+  for (const k in files) writeFileSync(join(dir, k), files[k]);
   const s = await studio({ file, port: 0 });
-  const c = spawn(chromium!, ["--headless=new", "--disable-gpu", "--mute-audio", "--no-first-run", "--disable-dev-shm-usage", "--remote-debugging-port=0", `--user-data-dir=${join(dir, "chrome")}`, "--window-size=1400,900", s.url], { stdio: ["ignore", "ignore", "pipe"] });
+  const c = spawn(chromium!, ["--headless=new", "--disable-gpu", "--mute-audio", "--autoplay-policy=no-user-gesture-required", "--no-first-run", "--disable-dev-shm-usage", "--remote-debugging-port=0", `--user-data-dir=${join(dir, "chrome")}`, "--window-size=1400,900", s.url], { stdio: ["ignore", "ignore", "pipe"] });
   const gone = new Promise((r) => c.on("exit", r));
   let ws: WebSocket | undefined;
   try {
@@ -103,3 +104,28 @@ test("the Playlist and the piano roll follow the playhead until the user scrolls
   assert.ok(b.at.pl.length === 2 && b.at.pl[1] === 700 && b.out.pl > 50, `scrolled away, the Playlist stays: ${JSON.stringify(b)}`);
   assert.ok(b.out.pr <= 2, `and the piano roll, not touched, still follows: ${JSON.stringify(b)}`);
 }));
+
+test("a recording plays from the first Play, is muted at once, and joins in when unmuted mid-song", { skip: chromium ? false : "chromium is not installed", timeout: 60_000 }, () => {
+  const wav = Buffer.alloc(44 + 44100 * 2 * 8); // 8 s of silence, 16-bit mono
+  wav.write("RIFF", 0); wav.writeUInt32LE(wav.length - 8, 4); wav.write("WAVEfmt ", 8); wav.writeUInt32LE(16, 16); wav.writeUInt16LE(1, 20); wav.writeUInt16LE(1, 22); wav.writeUInt32LE(44100, 24); wav.writeUInt32LE(88200, 28); wav.writeUInt16LE(2, 32); wav.writeUInt16LE(16, 34); wav.write("data", 36); wav.writeUInt32LE(wav.length - 44, 40);
+  return browse({
+    clock: { bpm: 120 }, channels: [{ id: "vox", name: "Vox", sound: "sample", samples: { 60: "vox.wav" } }], // a bar is 2 s
+    patterns: [{ id: "p", lengthSteps: 64, notes: { vox: [{ start: 0, len: 1536, key: 60 }] } }], arrangements: [{ id: "main", clips: [{ ref: "p", start: 0, len: 1536 }] }],
+  }, async (page, key) => {
+    await page(() => {
+      const w = window as any, start = AudioBufferSourceNode.prototype.start, ramp = AudioParam.prototype.setTargetAtTime; w.starts = []; w.ramps = [];
+      AudioBufferSourceNode.prototype.start = function (t?: number, off = 0) { w.starts.push(off); return start.call(this, t, off); };
+      AudioParam.prototype.setTargetAtTime = function (v, t, k) { w.ramps.push(v); return ramp.call(this, v, t, k); };
+      w.light = () => { w.ramps = []; document.querySelector<HTMLElement>(".tlabel .led")!.click(); return w.ramps; }; // what the click itself did to the sound
+    });
+    const starts = () => page(() => (window as any).starts), wait = (ms: number) => new Promise((r) => setTimeout(r, ms)), click = () => page(() => (window as any).light());
+    await key("l"); await key(" "); await wait(700);
+    assert.deepEqual(await starts(), [0], "the first Play has the recording, from its start");
+    assert.deepEqual([...new Set(await click())], [0], "muted by the click, before the server answers"); assert.deepEqual([...new Set(await click())], [1]);
+    await wait(300); assert.deepEqual(await starts(), [0], "it was still running: nothing to start again");
+    await key(" "); await wait(400); await click(); await wait(300); await key(" "); await wait(1500);
+    assert.deepEqual(await starts(), [0], "muted when its note came: not played");
+    await click(); await wait(200);
+    const s = await starts(); assert.equal(s.length, 2); assert.ok(s[1] > 1 && s[1] < 2.2, `unmuted about 1.5 s in, it plays from there: ${s[1]}`);
+  }, { "vox.wav": wav });
+});
