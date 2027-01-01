@@ -309,6 +309,8 @@ export function makeUnique(j: number) {
   const c = S.project.arrangements[0].clips[j], pat = pats().find((x) => x.id === c.ref), id = uid(pat.id, ids(pats()));
   patch([...addTo(["patterns"], { ...structuredClone(pat), id, name: `${pat.name ?? pat.id} (unique)` }), { op: "add", path: `/arrangements/0/clips/${j}/ref`, value: id }], `made clip ${j + 1} unique as ${id}`);
 }
+/** every clip of a pattern becomes a clip per instrument (see splitPattern in src/project.ts) */
+export const splitClip = (pattern: string) => post("/api/split", { pattern });
 export const openLoop = (e: MouseEvent, kind: "pattern" | "clip", j?: number) => { S.pop2 = { kind, j, x: e.clientX - 20, y: e.clientY + 14 }; paint(); };
 /** what a channel can play from the pattern's chords: [label, its `follow` entry] */
 const FOLLOW: [string, any][] = [

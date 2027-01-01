@@ -10,7 +10,7 @@ import { score } from "./cli.ts";
 import { harnessFiles, HARNESSES } from "./connect.ts";
 import { exporter, MAX_WAV, wavSeconds } from "./export.ts";
 import { applyPatch, check, createHost, PLUGINS, RANK } from "./host.ts";
-import { AUDIO_TYPES, badSamplePath, compile, harmony, starter } from "./project.ts";
+import { AUDIO_TYPES, badSamplePath, compile, harmony, splitPattern, starter } from "./project.ts";
 import { appendEvent, eventsFile, studioFile, writeJson } from "./sync.ts";
 import { openTakes } from "./takes.ts";
 
@@ -191,6 +191,10 @@ export async function studio(o: { file: string; port?: number; onClosed?: () => 
       }
       const r = await host.call("project_patch", { ops: a.ops }, { source: "studio", summary: a.summary });
       json(res, 200, { ok: true, errors: r.errors });
+    },
+    "POST /api/split": async (req, res) => {
+      const { pattern } = await body(req), ops = splitPattern(host.cur().p, String(pattern));
+      await host.call("project_patch", { ops }, { source: "studio", summary: `split ${pattern} by instrument` }); json(res, 200, { ok: true });
     },
     "POST /api/run": async (req, res) => {
       const a = await body(req);

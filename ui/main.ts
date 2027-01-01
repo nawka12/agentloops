@@ -129,9 +129,12 @@ export const chName = (id: string) => (S.project?.channels ?? []).find((c: any) 
 // ---- run state, rebuilt from the shared event log ----
 /** absolute run tick -> {pat, rel}: which pattern the head is in and where */
 const wrap = (t: number, len: number) => (t > 0 && t % len === 0 ? len : t % len); // the end of a pattern stays at its end, not back at 1:01
-export function relTick(r: Run, t: number) {
+const plays = (pat: any, ch: string) => !!(pat?.notes?.[ch]?.length || pat?.steps?.[ch]?.some(Boolean) || pat?.follow?.[ch]);
+/** `of`: several clips can play at once; take the one with this pattern, or that plays this channel, if there is one */
+export function relTick(r: Run, t: number, of: { pat?: string; ch?: string } = {}) {
   if (r.pattern) { const pat = (S.project?.patterns ?? []).find((p: any) => p.id === r.pattern); return { pat: r.pattern, rel: wrap(t, Math.max(1, patLen(pat))) }; }
-  const c = clipsOf().find((c: any) => t >= c.s && t < c.s + c.l) ?? clipsOf().findLast((c: any) => t >= c.s);
+  const cs: any[] = clipsOf(), now = cs.filter((c) => t >= c.s && t < c.s + c.l && (!of.ch || plays(c.p, of.ch)));
+  const c = now.find((c) => c.ref === of.pat) ?? now[0] ?? cs.findLast((c) => t >= c.s);
   return { pat: c?.ref, rel: c ? wrap(Math.min(t - c.s, c.l), Math.max(1, patLen(c.p))) : t };
 }
 /** FL pitch names: 60 is C5 (the same as src/project.ts) */
@@ -178,7 +181,7 @@ function applyEvent(e: any, live: boolean) {
       if (e.phase === "end") {
         const b = (r.buses[e.bus] ??= { frames: 0, cost: 0, errors: 0 });
         b.cost += e.voiceCostUsd ?? 0; if (e.status === "failed") b.errors++;
-        if (e.tick != null && e.text) { const { pat, rel } = relTick(r, e.tick); S.preview.set(noteKey(pat, e.channel, e.key, rel), e.text); }
+        if (e.tick != null && e.text) { const { pat, rel } = relTick(r, e.tick, { ch: e.channel }); S.preview.set(noteKey(pat, e.channel, e.key, rel), e.text); }
       }
     }
     if (e.type === "frame") {
@@ -472,7 +475,7 @@ function peak(m: any, now: number) { const t = now - m.pkAt; return t < 1500 ? m
 function tick() {
   requestAnimationFrame(tick);
   if (!S.project) return;
-  const r: Run = S.run, { t, stalled } = head(), { pat, rel } = relTick(r, t), cp = curPattern(), de = document.documentElement;
+  const r: Run = S.run, { t, stalled } = head(), cp = curPattern(), { pat, rel } = relTick(r, t, { pat: cp?.id }), de = document.documentElement;
   de.style.setProperty("--ph", String(t));
   de.style.setProperty("--php", String(rel));
   document.body.classList.toggle("running", r.running);

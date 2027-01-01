@@ -376,6 +376,41 @@ export function patNotes(pat: any): any[] {
   for (const [ch, f] of Object.entries<any>(pat.follow ?? {})) for (const n of followNotes(spans, f, patLen(pat))) out.push({ ...base, ...n, ch });
   return out;
 }
+/** "Split by instrument": JSON Patch ops that give each channel of a pattern a pattern of its own (`verse-drums`), and each of its clips a clip per channel, on a track named after the channel. The song plays the same.
+ *  Every clip of it splits at once, so repeats stay linked. Throws if it plays fewer than two channels, or loops: its channels repeat together, which separate clips can't. */
+export function splitPattern(p: any, id: string): any[] {
+  const pats: any[] = p.patterns ?? [], arrs: any[] = p.arrangements ?? [], chs: any[] = p.channels ?? [], i = pats.findIndex((x) => x.id === id), pat = pats[i], K = ["steps", "notes", "follow"];
+  if (!pat) throw new Error(`no pattern '${id}'`);
+  const name = pat.name ?? id, used = [...new Set([...chs.map((c) => c.id), ...K.flatMap((k) => Object.keys(pat[k] ?? {}))])] // channel order, as the engine plays them
+    .filter((ch) => pat.steps?.[ch]?.some(Boolean) || pat.notes?.[ch]?.length || pat.follow?.[ch]);
+  if (used.length < 2) throw new Error(`${name} has no second instrument to split off`);
+  if (pat.loop || arrs.some((a) => a.clips?.some((c: any) => c.ref === id && c.loop))) throw new Error(`${name} loops, and its instruments have to repeat together`);
+  const taken = new Set(pats.map((x) => x.id));
+  const parts = used.map((ch) => {
+    const label = chs.find((c) => c.id === ch)?.name ?? ch, part = { ...pat, id: `${id}-${ch}`, name: `${name} · ${label}` };
+    for (let n = 2; taken.has(part.id); n++) part.id = `${id}-${ch}-${n}`;
+    taken.add(part.id);
+    for (const k of K) { delete part[k]; if (pat[k]?.[ch]) part[k] = { [ch]: pat[k][ch] }; }
+    return { part, label };
+  });
+  const ops: any[] = [{ op: "remove", path: `/patterns/${i}` }, ...parts.map(({ part }, k) => ({ op: "add", path: `/patterns/${i + k}`, value: part }))];
+  arrs.forEach((a, ai) => {
+    const clips: any[] = a.clips ?? [], tracks: any[] = [...(a.tracks ?? [{ name: "Main" }])];
+    if (!clips.some((c) => c.ref === id)) return;
+    for (const c of clips) while (tracks.length <= Math.min(c.track ?? 0, 998)) tracks.push({ name: `Track ${tracks.length + 1}` });
+    const span = (c: any) => { const s = pos(c.start ?? 0) ?? 0; return { k: c.track ?? 0, s, e: s + (c.len ?? patLen(pats.find((x) => x.id === c.ref))) }; }, placed = clips.filter((c) => c.ref !== id).map(span);
+    const trackFor = (label: string, { s, e }: { s: number; e: number }) => { // its own track, or "Drums 2" where another clip already plays on it
+      for (let n = 1; ; n++) {
+        const t = n > 1 ? `${label} ${n}` : label; let k = tracks.findIndex((x) => x?.name === t);
+        if (k < 0) k = tracks.push({ name: t }) - 1;
+        if (!placed.some((o) => o.k === k && o.s < e && s < o.e)) { placed.push({ k, s, e }); return k; }
+      }
+    };
+    const value = clips.flatMap((c) => c.ref !== id ? [c] : parts.map(({ part, label }) => ({ ...c, ref: part.id, track: trackFor(label, span(c)) }))); // in place: clips that start together play in this order
+    ops.push({ op: "add", path: `/arrangements/${ai}/clips`, value }, { op: "add", path: `/arrangements/${ai}/tracks`, value: tracks });
+  });
+  return ops;
+}
 /** What a pattern's chords mean, for the studio and the score: the chords with positions, the notes its following channels play, and the held notes that clash ({ch, j: index in its notes, key, at, chord, tone}). null without chords. */
 export function harmony(p: any, pat: any) {
   const spans = spansOf(pat);

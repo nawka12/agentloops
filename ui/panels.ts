@@ -3,7 +3,7 @@
 import { wdiff } from "./diff.ts";
 import { BAR, STEP, S, audible, bpm, chColor, playing, chName, seek, curPattern, fl, html, noteKey, paint, patLen, pitchName, patch, pos, posStr, ptr, relTick, setHint, showUsd, toggleWin, waitFor, waiting } from "./main.ts";
 import { type Wave, waveOf } from "./sound.ts";
-import { ChordBar, SEND_MODES, addBus, addPreset, busMenu, busOf, cat, cloneChannel, deleteChannel, dragData, dropOk, insertProc, makeUnique, menu, moveSlot, newPattern, openChannel, openLoop, openPicker, removeSlot, renameChannel, toggleSend } from "./make.ts";
+import { ChordBar, SEND_MODES, addBus, addPreset, busMenu, busOf, cat, cloneChannel, deleteChannel, dragData, dropOk, insertProc, makeUnique, menu, moveSlot, newPattern, openChannel, openLoop, openPicker, splitClip, removeSlot, renameChannel, toggleSend } from "./make.ts";
 
 const loopTxt = (lp: any) => (lp ? `⟳${lp.until ? ` until ${lp.until}` : ""}${lp.max ? ` · max ${lp.max}` : ""}` : "");
 const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
@@ -18,7 +18,7 @@ const recentHit = (v: any) => v.startAt && Date.now() - v.startAt < 1500;
 /** voices of the current run, by channel, keyed to their pattern-relative tick */
 function liveVoices(patId: string) {
   const out: any[] = [];
-  for (const v of S.run.voices.values()) { if (v.tick == null) continue; const { pat, rel } = relTick(S.run, v.tick); if (pat === patId) out.push({ ...v, rel }); }
+  for (const v of S.run.voices.values()) { if (v.tick == null) continue; const { pat, rel } = relTick(S.run, v.tick, { pat: patId, ch: v.channel }); if (pat === patId) out.push({ ...v, rel }); }
   return out;
 }
 /** the latest output line of a note: live from this session's runs, else from the latest take */
@@ -31,9 +31,12 @@ const ROW = ["#7c3571", "#5c6f7e", "#557a5f", "#476e6b", "#7b556c", "#5a5f80", "
 /** horizontal zoom (Ctrl+wheel): pixels per bar in the Playlist, per step in the Piano Roll */
 const Z = { pl: 132, pr: 30 }, ppl = () => Z.pl / 384; // 384 = BAR (a literal: main.ts is still initializing when this module runs)
 const zoom = (k: "pl" | "pr", lo: number, hi: number) => (e: WheelEvent) => { if (!e.ctrlKey) return; e.preventDefault(); Z[k] = clamp(Math.round(Z[k] * (e.deltaY < 0 ? 1.15 : 1 / 1.15)), lo, hi); paint(); };
-export const clipsOf = () => {
+let placed: any = {}; // the clips with their patterns, looked up once per version of the song: every note of a run asks
+export const clipsOf = (): any[] => {
+  if (placed.p === S.project) return placed.v;
   const a = S.project?.arrangements?.[0], pats: any[] = S.project?.patterns ?? [];
-  return (a?.clips ?? []).map((c: any, j: number) => { const p = pats.find((x) => x.id === c.ref); return { ...c, j, p, s: pos(c.start ?? 0), l: c.len ?? patLen(p), track: c.track ?? 0 }; });
+  placed = { p: S.project, v: (a?.clips ?? []).map((c: any, j: number) => { const p = pats.find((x) => x.id === c.ref); return { ...c, j, p, s: pos(c.start ?? 0), l: c.len ?? patLen(p), track: c.track ?? 0 }; }) };
+  return placed.v;
 };
 let minis: any = {};
 /** what a clip of this pattern draws, by the channels it plays, x in ticks: an SVG path of their notes (y in keys), or the waveforms of a `sample` channel's files, each where its note starts.
@@ -146,9 +149,10 @@ export function Playlist() {
         <div class=${`pl-grid nocm${fl("arr")}`} style=${`--bw:${Z.pl}px;--th:${rh}px;height:${H}px`} onPointerDown=${plDown}
           data-hint="Click an empty spot to place the selected pattern. Drag a clip to move it, its right edge to resize, right-click for more. Ctrl+scroll zooms.">
           ${clips.map((c: any) => {
-            const lp = c.loop ?? c.p?.loop, ps = parts[c.j], all = ps.length > 1 ? ` (all ${ps.length} instruments)` : "";
+            const lp = c.loop ?? c.p?.loop, ps = parts[c.j], same = clips.filter((o: any) => o.ref === c.ref).length, all = ps.length > 1 ? ` (all ${ps.length} instruments)` : "";
             return html`<div class="clip-rows" onContextMenu=${(e: MouseEvent) => clipMenuAt(e, c) && menu(e, [
                 { label: "Make unique", hint: "Copy the pattern and point this clip at the copy, so editing it leaves the other clips alone", act: () => makeUnique(c.j) },
+                ...(ps.length > 1 ? [{ label: `Split by instrument${same > 1 ? ` (all ${same} clips)` : ""}`, hint: "Give each instrument its own clips, to move, resize and delete by themselves", act: () => splitClip(c.ref) }] : []),
                 { label: "Loop settings…", hint: "This clip's own loop: max passes and until", act: () => openLoop(e, "clip", c.j) }, "-",
                 { label: `Delete clip${all}`, danger: true, act: () => patch([{ op: "remove", path: `/arrangements/0/clips/${c.j}` }], `deleted clip ${c.ref} at ${posStr(c.s)}`) }])}
               data-hint=${`Clip ${c.p?.name ?? c.ref} at ${posStr(c.s)}, ${c.l / STEP} steps${lp ? `, loops ${loopTxt(lp)}` : ""}. Drag to move${all}, right edge to resize, right-click to ${all ? "open its menu" : "delete, right-click the title for more"}.`}>${ps.map(({ r: row, k, n, ch }) => {
