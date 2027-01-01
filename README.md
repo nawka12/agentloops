@@ -4,7 +4,7 @@
 
 Use it from **Claude Code**, Codex, Cursor, opencode or any MCP client. The coding agent drives the studio through the Studio MCP server, and you watch each edit land in the studio window. You don't need an API key. `script` channels run locally, and `harness` channels hand their notes to your coding agent. Only `llm.agent` channels call the Claude API.
 
-![The AgentLoops studio playing the kawaii-bass demo: playlist, channel rack, mixer and Monitor](docs/studio-v1.png)
+![The AgentLoops studio playing the kawaii-bass demo, split by instrument: a Playlist row per instrument, the Mixer and the Monitor](docs/studio-v1.png)
 
 ## Requirements
 
