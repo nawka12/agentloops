@@ -423,8 +423,8 @@ const SUSTAIN: Record<string, Sus> = {
   },
 };
 /** `synth`: the channel's own patch (validated in src/project.ts; every field optional). Oscillator layers (unison voices spread evenly over ±detune cents and ±width of the stereo field)
- *  -> drive (tanh, per note) -> an ADSR -> a lowpass that starts `env` octaves above `f` and falls to it (after the ADSR, so it also rounds off the corners of a fast attack or release, which tick on a dark patch). vel is loudness, 0.5 as is. Not pumped and dry unless the channel's `mix` says so */
-export type Patch = { osc?: { wave?: string; semi?: number; gain?: number; voices?: number; detune?: number; width?: number }[]; drive?: number; filter?: { f?: number; q?: number; env?: number; decay?: number; slope?: number }; env?: { a?: number; d?: number; s?: number; r?: number }; level?: number };
+ *  -> drive (tanh, per note) -> an ADSR -> a lowpass that starts `env` octaves above `f` (or swells up there from `f` in `attack`: brass) and falls to it (after the ADSR, so it also rounds off the corners of a fast attack or release, which tick on a dark patch). vel is loudness, 0.5 as is. Not pumped and dry unless the channel's `mix` says so */
+export type Patch = { osc?: { wave?: string; semi?: number; gain?: number; voices?: number; detune?: number; width?: number }[]; drive?: number; filter?: { f?: number; q?: number; env?: number; attack?: number; decay?: number; slope?: number }; env?: { a?: number; d?: number; s?: number; r?: number }; level?: number };
 const DUTY: Record<string, number> = { pulse12: 0.125, pulse25: 0.25 };
 function synth(r: Rig, o: Patch, key: number, t: number, lvl: number, vel: number): Voice {
   const layers = o.osc?.length ? o.osc : [{}], oscs: AudioScheduledSourceNode[] = [], rnd = seeded(Math.round(t * 1e4) + key); // seeded: stems still sum to the mix
@@ -442,10 +442,10 @@ function synth(r: Rig, o: Patch, key: number, t: number, lvl: number, vel: numbe
   g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(peak, t + Math.max(0.001, a)); if (s < 1) g.gain.setTargetAtTime(Math.max(0.0001, peak * s), t + Math.max(0.001, a), Math.max(0.001, d / 3));
   head.connect(g); head = g;
   if (o.filter) {
-    const { f = 2000, q = 0.7, env = 0, decay = 0.2, slope = 12 } = o.filter;
+    const { f = 2000, q = 0.7, env = 0, attack = 0, decay = 0.2, slope = 12 } = o.filter, top = Math.min(20000, f * 2 ** env);
     for (let i = 0; i < slope / 12; i++) {
       const lp = filt(r, "lowpass", f, i ? 0.7 : q); // the resonance sits on one stage
-      if (env) { lp.frequency.setValueAtTime(Math.min(20000, f * 2 ** env), t); lp.frequency.setTargetAtTime(f, t, decay / 3); }
+      if (env) { lp.frequency.setValueAtTime(attack ? f : top, t); if (attack) lp.frequency.exponentialRampToValueAtTime(top, t + attack); lp.frequency.setTargetAtTime(f, t + attack, decay / 3); }
       head.connect(lp); head = lp;
     }
   }

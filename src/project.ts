@@ -183,9 +183,9 @@ export function validate(p: any): Err[] {
       if (l.voices != null && !(Number.isInteger(l.voices) && l.voices >= 1 && l.voices <= 9)) err(at("osc", j, "voices"), "voices must be a whole number from 1 to 9", "Use e.g. 5");
       range(at("osc", j, "detune"), l.detune, 0, 100, "15 (cents to each side)"); range(at("osc", j, "width"), l.width, 0, 1, "0.7");
     });
-    if (s.filter != null && only(s.filter, at("filter"), ["f", "q", "env", "decay", "slope"], '{"f": 1800, "env": 2, "decay": 0.2}')) {
+    if (s.filter != null && only(s.filter, at("filter"), ["f", "q", "env", "attack", "decay", "slope"], '{"f": 1800, "env": 2, "decay": 0.2}')) {
       range(at("filter", "f"), s.filter.f, 20, 20000, "1800 (Hz)"); range(at("filter", "q"), s.filter.q, 0.1, 20, "0.7 (flat) to 8 (squelch)");
-      range(at("filter", "env"), s.filter.env, 0, 8, "2 (octaves above f at the attack)"); range(at("filter", "decay"), s.filter.decay, 0.005, 10, "0.2 (s)");
+      range(at("filter", "env"), s.filter.env, 0, 8, "2 (octaves above f at the attack)"); range(at("filter", "attack"), s.filter.attack, 0, 10, "0.03 (s; brass)"); range(at("filter", "decay"), s.filter.decay, 0.005, 10, "0.2 (s)");
       if (s.filter.slope != null && ![12, 24].includes(s.filter.slope)) err(at("filter", "slope"), "slope must be 12 or 24 (dB per octave)", "Use 12 or 24");
     }
     if (s.env != null && only(s.env, at("env"), ["a", "d", "s", "r"], '{"a": 0.005, "d": 0.3, "s": 0.6, "r": 0.1}')) {
