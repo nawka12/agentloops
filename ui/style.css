@@ -42,8 +42,10 @@ select { background: var(--well); border: 1px solid var(--edge); border-radius: 
 .cpu .bars i.lit { background: var(--led); box-shadow: 0 0 4px #93e04a88; } .cpu .bars i.hot { background: var(--red); }
 .cpu .num { font: 600 13px "Noto Sans Mono", monospace; color: var(--led); } .cpu small { color: var(--muted); margin-left: 3px; font-weight: 400; }
 .errs.bad { color: #fff; background: linear-gradient(#b8443b, #8e2f28); } .errs.ok { color: var(--led); }
-.harness { color: var(--muted); white-space: nowrap; } .harness.live { color: var(--teal); }
-.paused { color: #1c1308; background: var(--amber); border-radius: 2px; padding: 2px 8px; font-weight: 700; animation: pulse 1.4s ease-in-out infinite; white-space: nowrap; }
+.harness, .paused { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } /* shorten when the bar is full */
+.harness { color: var(--muted); } .harness.live { color: var(--teal); }
+.paused { color: #1c1308; background: var(--amber); border: 0; padding: 2px 8px; font-weight: 700; animation: pulse 1.4s ease-in-out infinite; }
+@media (max-width: 1440px) { .brand { display: none; } }
 #hint { flex: 1; min-width: 120px; background: var(--lcd); border: 1px solid var(--edge); border-radius: 3px; padding: 4px 8px; color: #a9c3a0; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; box-shadow: inset 0 1px 6px #000c; }
 #errors { position: fixed; top: 46px; right: 12px; width: 460px; max-height: 60vh; overflow: auto; background: var(--raised); border: 1px solid var(--edge); border-radius: 3px; padding: 6px 10px; box-shadow: 0 10px 30px #000a; z-index: 999; }
 #errors li { margin: 6px 0; } #errors code { color: var(--amber); }
@@ -381,7 +383,7 @@ textarea { font: inherit; color: inherit; }
 .strip.ch { flex-basis: 112px; cursor: default; }
 .strip.ch.quiet > :not(h3):not(.ms) { opacity: .5; }
 .strip.ch h3 { border-top: 3px solid var(--c); padding: 0; }
-.strip.master.ch { --c: var(--amber); } .strip.master.ch h3 { padding: 3px 6px; }
+.strip.master.ch { --c: var(--amber); flex-basis: 140px; } .strip.master.ch h3 { padding: 3px 6px; }
 .strip.ch h3 .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; background: none; border: 0; box-shadow: none; padding: 3px 6px; text-align: left; font-weight: 700; }
 .fader { position: relative; flex: none; width: 14px; height: 90px; margin: 6px auto 2px; background: var(--lcd); border-radius: 2px; box-shadow: inset 0 1px 4px #000; cursor: ns-resize; }
 .fader::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: calc(var(--v) * 100%); background: var(--c); opacity: .55; border-radius: 2px; }
@@ -389,7 +391,7 @@ textarea { font: inherit; color: inherit; }
 .strip.ch .val { text-align: center; color: var(--amber); font: 600 12px "Noto Sans Mono", monospace; }
 .mk { display: grid; grid-template-columns: 42px 22px 1fr; gap: 6px; align-items: center; padding: 4px 6px 0; }
 .mk .val { text-align: right; color: var(--amber); font: 600 11px "Noto Sans Mono", monospace; white-space: nowrap; }
-.strip.master .mk { grid-template-columns: 42px 1fr; }
+.strip.master .mk { grid-template-columns: 1fr; }
 .strip.master select { width: 100%; }
 .ms { display: flex; gap: 4px; padding: 8px 6px 0; margin-top: auto; }
 .ms button { flex: 1; padding: 2px 0; font-size: 12px; }

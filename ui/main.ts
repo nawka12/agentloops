@@ -496,8 +496,8 @@ function Toolbar() {
       <span class="num">$${r.cost.toFixed(2)}<small>/ ${budget != null ? `$${Number(budget).toFixed(2)}` : "—"}</small></span></div>`}
     ${S.notice ? html`<button class="notice" role="status" onClick=${() => { S.notice = null; paint(); }} data-hint="Click to dismiss">${S.notice}</button>` : null}
     <button class=${`errs ${S.errors.length ? "bad" : "ok"}`} onClick=${() => { S.showErrors = !S.showErrors; paint(); }} aria-expanded=${S.showErrors} data-hint="Validation errors: click for path, message and fix">${S.errors.length ? `⚠ ${S.errors.length}` : "✓"}</button>
-    <button class=${`harness${live ? " live" : ""}`} onClick=${openConnect} data-hint=${(h ? `Last outside edit: ${h.tool ?? h.type} ${h.summary ?? ""}. ` : "Edits and runs from Claude Code or any MCP client show up here. ") + "Click to connect a harness."}>${h ? `⇄ ${NAMES[h.source.slice(4)] ?? h.source.slice(4)} · ${h.type === "edit" ? "edit" : "run"} · ${ago(h.at)}` : "⇄ connect"}</button>
-    ${wt.length ? html`<span class="paused" role="status" data-hint="The run is paused until the harness answers with voice_reply. Stop (Space) ends it.">${waitFor(wt[0])}${wt.length > 1 ? ` · ${wt.length} voices` : ""}</span>` : null}
+    ${wt.length ? html`<button class="paused" aria-live="polite" onClick=${openConnect} data-hint="The run is paused until the harness answers with voice_reply. Stop (Space) ends it. Click to connect a harness.">${waitFor(wt[0])}${wt.length > 1 ? ` · ${wt.length} voices` : ""}</button>`
+    : html`<button class=${`harness${live ? " live" : ""}`} onClick=${openConnect} data-hint=${(h ? `Last outside edit: ${h.tool ?? h.type} ${h.summary ?? ""}. ` : "Edits and runs from Claude Code or any MCP client show up here. ") + "Click to connect a harness."}>${h ? `⇄ ${NAMES[h.source.slice(4)] ?? h.source.slice(4)} · ${h.type === "edit" ? "edit" : "run"} · ${ago(h.at)}` : "⇄ connect"}</button>`}
     <div id="hint" role="status" aria-live="polite">${hintText}</div>
   </header>`;
 }
